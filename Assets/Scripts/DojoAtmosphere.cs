@@ -9,6 +9,15 @@ public class DojoAtmosphere : MonoBehaviour
     [SerializeField] private Material vignetteMaterial;
     [SerializeField] private Material dropletMaterial;
 
+    [Header("Background Normal Sync")]
+    [SerializeField] private Renderer backgroundRenderer;
+
+    private static readonly int WoodNormalMapId = Shader.PropertyToID("_WoodNormalMap");
+    private static readonly int WoodNormalSTId = Shader.PropertyToID("_WoodNormalMap_ST");
+    private static readonly int WoodBumpScaleId = Shader.PropertyToID("_WoodBumpScale");
+    private static readonly int WoodHasNormalId = Shader.PropertyToID("_WoodHasNormal");
+    private static readonly int WoodWorldToLocalId = Shader.PropertyToID("_WoodWorldToLocal");
+
     private Mesh quadMesh;
 
     private void Awake()
@@ -20,8 +29,71 @@ public class DojoAtmosphere : MonoBehaviour
         }
         Instance = this;
         quadMesh = CreateQuadMesh();
+        ResolveBackgroundRenderer();
+        SyncWoodNormalsToSplatterShader();
         SetupVignetteOverlay();
         SetupDustMotes();
+    }
+
+    private void LateUpdate()
+    {
+        SyncWoodNormalsToSplatterShader();
+    }
+
+    private void ResolveBackgroundRenderer()
+    {
+        if (backgroundRenderer != null) return;
+        GameObject bg = GameObject.Find("Background");
+        if (bg != null)
+        {
+            backgroundRenderer = bg.GetComponent<Renderer>();
+        }
+    }
+
+    public void SyncWoodNormalsToSplatterShader()
+    {
+        if (backgroundRenderer == null)
+        {
+            Shader.SetGlobalFloat(WoodHasNormalId, 0f);
+            return;
+        }
+
+        Shader.SetGlobalMatrix(WoodWorldToLocalId, backgroundRenderer.transform.worldToLocalMatrix);
+
+        Material bgMat = backgroundRenderer.sharedMaterial;
+        if (bgMat == null)
+        {
+            Shader.SetGlobalFloat(WoodHasNormalId, 0f);
+            return;
+        }
+
+        Texture bumpTex = bgMat.HasProperty("_BumpMap") ? bgMat.GetTexture("_BumpMap") : null;
+        if (bumpTex == null)
+        {
+            Shader.SetGlobalFloat(WoodHasNormalId, 0f);
+            return;
+        }
+
+        Vector4 mainST = bgMat.HasProperty("_MainTex") ? bgMat.GetTextureScale("_MainTex").x != 0f
+            ? new Vector4(bgMat.GetTextureScale("_MainTex").x, bgMat.GetTextureScale("_MainTex").y, bgMat.GetTextureOffset("_MainTex").x, bgMat.GetTextureOffset("_MainTex").y)
+            : new Vector4(1f, 1f, 0f, 0f)
+            : new Vector4(1f, 1f, 0f, 0f);
+
+        Vector2 bumpScaleVec = bgMat.GetTextureScale("_BumpMap");
+        Vector2 bumpOffsetVec = bgMat.GetTextureOffset("_BumpMap");
+        Vector4 bumpST = new Vector4(bumpScaleVec.x, bumpScaleVec.y, bumpOffsetVec.x, bumpOffsetVec.y);
+
+        // Standard shader shares _MainTex_ST for _BumpMap when _BumpMap_ST is at default (1,1,0,0)
+        bool bumpAtDefault = Mathf.Approximately(bumpST.x, 1f) && Mathf.Approximately(bumpST.y, 1f)
+            && Mathf.Approximately(bumpST.z, 0f) && Mathf.Approximately(bumpST.w, 0f);
+        Vector4 effectiveST = bumpAtDefault ? mainST : bumpST;
+
+        float bumpScale = bgMat.HasProperty("_BumpScale") ? bgMat.GetFloat("_BumpScale") : 1f;
+
+        Shader.SetGlobalTexture(WoodNormalMapId, bumpTex);
+        Shader.SetGlobalVector(WoodNormalSTId, effectiveST);
+        Shader.SetGlobalFloat(WoodBumpScaleId, bumpScale);
+        Shader.SetGlobalFloat(WoodHasNormalId, 1f);
     }
 
     private void OnDestroy()
@@ -60,7 +132,7 @@ public class DojoAtmosphere : MonoBehaviour
         var vig = new GameObject("DojoVignette");
         vig.transform.SetParent(transform, false);
         vig.transform.position = new Vector3(0f, 0f, 4.75f);
-        vig.transform.localScale = new Vector3(44f, 24f, 1f);
+        vig.transform.localScale = new Vector3(56f, 32f, 1f);
 
         var mf = vig.AddComponent<MeshFilter>();
         mf.sharedMesh = quadMesh;

@@ -8,12 +8,12 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Bomb
-  m_Shader: {fileID: 46, guid: 0000000000000000f000000000000000, type: 0}
+  m_Shader: {fileID: 4800000, guid: a8f4c2e19b304d7fa1c2e3d4b5a69788, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
-  m_ValidKeywords:
+  m_ValidKeywords: []
+  m_InvalidKeywords:
   - _NORMALMAP
-  m_InvalidKeywords: []
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
   m_DoubleSidedGI: 0
@@ -72,8 +72,15 @@ Material:
     - _Metallic: 0.883
     - _Mode: 0
     - _OcclusionStrength: 1
+    - _OutlineWidth: 0.0464
     - _Parallax: 0.02
+    - _RimStrength: 0.547
+    - _RimThreshold: 0.473
+    - _ShadowFeather: 0.045
+    - _ShadowThreshold: 0.08
     - _SmoothnessTextureChannel: 0
+    - _SpecSize: 43.8
+    - _SpecStrength: 0.822
     - _SpecularHighlights: 1
     - _SrcBlend: 1
     - _UVSec: 0
@@ -81,5 +88,8 @@ Material:
     m_Colors:
     - _Color: {r: 1, g: 1, b: 1, a: 1}
     - _EmissionColor: {r: 1.2, g: 0.18, b: 0.12, a: 1}
+    - _OutlineColor: {r: 0.11, g: 0.06, b: 0.05, a: 1}
+    - _RimColor: {r: 1, g: 0.94, b: 0.8, a: 1}
+    - _ShadowColor: {r: 0.46, g: 0.38, b: 0.54, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

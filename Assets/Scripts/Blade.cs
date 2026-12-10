@@ -107,17 +107,13 @@ public class Blade : MonoBehaviour
     public void MoveToNormalized(Vector2 normalizedPos)
     {
         Vector3 screenPos = new Vector3(normalizedPos.x * Screen.width, normalizedPos.y * Screen.height, 0f);
-        Vector3 position = mainCamera.ScreenToWorldPoint(screenPos);
-        position.z = 0f;
-        transform.position = position;
+        transform.position = ScreenToPlayPlane(screenPos);
     }
 
     public void BeginNormalizedSlice(Vector2 normalizedPos)
     {
         Vector3 screenPos = new Vector3(normalizedPos.x * Screen.width, normalizedPos.y * Screen.height, 0f);
-        Vector3 position = mainCamera.ScreenToWorldPoint(screenPos);
-        position.z = 0f;
-        transform.position = position;
+        transform.position = ScreenToPlayPlane(screenPos);
 
         slicing = true;
         sliceCollider.enabled = true;
@@ -130,8 +126,7 @@ public class Blade : MonoBehaviour
         if (!slicing) return;
 
         Vector3 screenPos = new Vector3(normalizedPos.x * Screen.width, normalizedPos.y * Screen.height, 0f);
-        Vector3 newPosition = mainCamera.ScreenToWorldPoint(screenPos);
-        newPosition.z = 0f;
+        Vector3 newPosition = ScreenToPlayPlane(screenPos);
         direction = newPosition - transform.position;
 
         float velocity = direction.magnitude / Time.deltaTime;
@@ -147,9 +142,7 @@ public class Blade : MonoBehaviour
 
     private void StartSlice()
     {
-        Vector3 position = mainCamera.ScreenToWorldPoint(Input.mousePosition);
-        position.z = 0f;
-        transform.position = position;
+        transform.position = ScreenToPlayPlane(Input.mousePosition);
 
         slicing = true;
         sliceCollider.enabled = true;
@@ -166,14 +159,38 @@ public class Blade : MonoBehaviour
 
     private void ContinueSlice()
     {
-        Vector3 newPosition = mainCamera.ScreenToWorldPoint(Input.mousePosition);
-        newPosition.z = 0f;
+        Vector3 newPosition = ScreenToPlayPlane(Input.mousePosition);
         direction = newPosition - transform.position;
 
         float velocity = direction.magnitude / Time.deltaTime;
         sliceCollider.enabled = velocity > minSliceVelocity;
 
         transform.position = newPosition;
+    }
+
+    private Vector3 ScreenToPlayPlane(Vector3 screenPos)
+    {
+        if (mainCamera == null) return Vector3.zero;
+        if (mainCamera.orthographic)
+        {
+            Vector3 p = mainCamera.ScreenToWorldPoint(screenPos);
+            p.z = 0f;
+            return p;
+        }
+
+        Ray ray = mainCamera.ScreenPointToRay(screenPos);
+        if (Mathf.Abs(ray.direction.z) > 0.0001f)
+        {
+            float t = -ray.origin.z / ray.direction.z;
+            Vector3 hit = ray.origin + ray.direction * t;
+            hit.z = 0f;
+            return hit;
+        }
+
+        screenPos.z = Mathf.Abs(mainCamera.transform.position.z);
+        Vector3 fallback = mainCamera.ScreenToWorldPoint(screenPos);
+        fallback.z = 0f;
+        return fallback;
     }
 
 }
