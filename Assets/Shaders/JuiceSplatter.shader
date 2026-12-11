@@ -7,6 +7,9 @@ Shader "FruitNinja/JuiceSplatter"
         _WetSpecular ("Wet Specular Strength", Range(0, 1.5)) = 0.45
         _Glossiness ("Wet Glossiness", Range(8, 128)) = 56.0
         _WoodNormalBlend ("Wood Normal Influence", Range(0, 1.5)) = 0.95
+        _Seed ("Random Seed", Float) = 0.0
+        _DripAmount ("Drip Stretch", Range(0, 0.5)) = 0.15
+        _StainBlend ("Stain Absorption", Range(0, 1)) = 0.0
     }
     SubShader
     {
@@ -52,6 +55,9 @@ Shader "FruitNinja/JuiceSplatter"
             float _WetSpecular;
             float _Glossiness;
             float _WoodNormalBlend;
+            float _Seed;
+            float _DripAmount;
+            float _StainBlend;
 
             // Dynamically synced from the active Background material by DojoAtmosphere
             sampler2D _WoodNormalMap;
@@ -72,7 +78,20 @@ Shader "FruitNinja/JuiceSplatter"
 
             fixed4 frag(v2f i) : SV_Target
             {
-                fixed4 tex = tex2D(_MainTex, i.uv);
+                // Organic per-splash UV distortion so splatters don't look like uniform paintballs
+                float2 centered = i.uv - float2(0.5, 0.5);
+                float angle = atan2(centered.y, centered.x);
+                float rad = length(centered);
+
+                float lobeNoise = sin(angle * 5.0 + _Seed * 6.2831) * 0.085
+                                + sin(angle * 11.0 - _Seed * 13.7) * 0.045
+                                + cos(angle * 3.0 + _Seed * 3.1) * 0.055;
+                float2 organicUV = i.uv + normalize(centered + 0.0001) * (lobeNoise * smoothstep(0.08, 0.45, rad));
+
+                // Subtle directional streak / drip elongation
+                organicUV.x -= (organicUV.x - 0.5) * _DripAmount * 0.35;
+
+                fixed4 tex = tex2D(_MainTex, saturate(organicUV));
                 fixed4 col = tex * i.color;
                 if (col.a <= 0.002) discard;
 
@@ -88,13 +107,13 @@ Shader "FruitNinja/JuiceSplatter"
                     tangentNormal.xy *= (_WoodBumpScale * _WoodNormalBlend);
                 }
 
-                // Subtle liquid meniscus normal at the splatter rim
+                // Liquid meniscus diminishes as the juice soaks into a wood stain
+                float meniscus = lerp(1.8, 0.25, _StainBlend);
                 float dx = ddx(tex.a);
                 float dy = ddy(tex.a);
-                tangentNormal.xy += float2(-dx, -dy) * 1.8;
+                tangentNormal.xy += float2(-dx, -dy) * meniscus;
                 tangentNormal = normalize(tangentNormal);
 
-                // Background wall faces -Z toward camera: T=(1,0,0), B=(0,1,0), N=(0,0,-1)
                 float3 worldNormal = normalize(float3(tangentNormal.x, tangentNormal.y, -tangentNormal.z));
 
                 float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);
@@ -104,14 +123,17 @@ Shader "FruitNinja/JuiceSplatter"
                 float ndotl = saturate(dot(worldNormal, lightDir));
                 float wrapDiffuse = saturate(ndotl * 0.72 + 0.28);
                 fixed3 ambient = ShadeSH9(half4(worldNormal, 1.0)) * 0.65;
-                fixed3 litColor = col.rgb * (_LightColor0.rgb * wrapDiffuse + ambient + 0.22);
+                fixed3 litColor = col.rgb * (_LightColor0.rgb * wrapDiffuse + ambient + 0.20);
 
-                // Glossy wet highlight synced with the wood grain
-                float spec = pow(saturate(dot(worldNormal, halfDir)), _Glossiness) * _WetSpecular;
+                // Wet glossy highlight fades out as it dries into a wood stain
+                float spec = pow(saturate(dot(worldNormal, halfDir)), _Glossiness) * _WetSpecular * (1.0 - _StainBlend);
                 litColor += _LightColor0.rgb * spec * tex.a;
 
-                // Subtle darker liquid rim for depth against the wood
-                float rimDarken = lerp(0.82, 1.0, smoothstep(0.1, 0.55, tex.a));
+                // Absorbed wood stain darkens and deepens into the grain
+                fixed3 stainColor = litColor * 0.42;
+                litColor = lerp(litColor, stainColor, _StainBlend);
+
+                float rimDarken = lerp(0.80, 1.0, smoothstep(0.1, 0.55, tex.a));
                 litColor *= rimDarken;
 
                 return fixed4(saturate(litColor), col.a);

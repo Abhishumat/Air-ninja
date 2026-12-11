@@ -29,14 +29,24 @@ public class PlayerBladeManager : MonoBehaviour
     [SerializeField] private float activeThreshold = 3f;
     [SerializeField] private float playerTimeoutSeconds = 30f;
 
+    public struct PlayerCursorInfo
+    {
+        public string playerId;
+        public Vector2 normalizedPos;
+        public Color color;
+        public bool activeSwipe;
+    }
+
     private class PlayerState
     {
         public Blade blade;
+        public Color color;
         public Vector2 cursor = new Vector2(0.5f, 0.5f);
         public float lastSeenTime;
         public bool pendingBegin;
         public bool pendingUpdate;
         public bool pendingEnd;
+        public bool uiSwipePulse;
     }
 
     private readonly Dictionary<string, PlayerState> players = new Dictionary<string, PlayerState>();
@@ -47,6 +57,36 @@ public class PlayerBladeManager : MonoBehaviour
     private volatile bool running;
     private bool bladesEnabled = true;
     private int nextColorIndex;
+
+    public int ConnectedPlayerCount => players.Count;
+
+    public Color GetPlayerColor(string playerId)
+    {
+        if (!string.IsNullOrEmpty(playerId) && players.TryGetValue(playerId, out PlayerState st))
+        {
+            return st.color;
+        }
+        return Color.white;
+    }
+
+    public void GetConnectedCursors(List<PlayerCursorInfo> results, bool consumeSwipePulse = true)
+    {
+        results.Clear();
+        foreach (var kvp in players)
+        {
+            results.Add(new PlayerCursorInfo
+            {
+                playerId = kvp.Key,
+                normalizedPos = kvp.Value.cursor,
+                color = kvp.Value.color,
+                activeSwipe = kvp.Value.uiSwipePulse
+            });
+            if (consumeSwipePulse)
+            {
+                kvp.Value.uiSwipePulse = false;
+            }
+        }
+    }
 
     private void Awake()
     {
@@ -60,6 +100,11 @@ public class PlayerBladeManager : MonoBehaviour
         if (bladeTemplate == null)
         {
             bladeTemplate = FindAnyObjectByType<Blade>();
+        }
+
+        if (AirSwordBridge.Instance == null && GetComponent<AirSwordBridge>() == null)
+        {
+            gameObject.AddComponent<AirSwordBridge>();
         }
     }
 
@@ -126,6 +171,13 @@ public class PlayerBladeManager : MonoBehaviour
         foreach (PlayerState state in players.Values)
         {
             if (state.blade == null) continue;
+            if (!bladesEnabled || !state.blade.enabled)
+            {
+                state.pendingBegin = false;
+                state.pendingUpdate = false;
+                state.pendingEnd = false;
+                continue;
+            }
 
             if (state.pendingBegin)
             {
@@ -166,16 +218,12 @@ public class PlayerBladeManager : MonoBehaviour
         if (state == null) return;
 
         state.lastSeenTime = Time.unscaledTime;
-
-        if (!bladesEnabled || !state.blade.enabled)
-        {
-            return;
-        }
+        bool canDriveBlade = bladesEnabled && state.blade != null && state.blade.enabled;
 
         switch (cmd)
         {
             case "hello":
-                state.blade.MoveToNormalized(state.cursor);
+                if (canDriveBlade) state.blade.MoveToNormalized(state.cursor);
                 break;
 
             case "point" when parts.Length >= 4:
@@ -183,7 +231,7 @@ public class PlayerBladeManager : MonoBehaviour
                 {
                     state.cursor = new Vector2(Mathf.Clamp01(px), Mathf.Clamp01(py));
                     state.pendingEnd = false;
-                    state.pendingUpdate = true;
+                    state.pendingUpdate = canDriveBlade;
                 }
                 break;
 
@@ -198,12 +246,17 @@ public class PlayerBladeManager : MonoBehaviour
 
                     if (speed >= activeThreshold)
                     {
-                        state.cursor.x = Mathf.Clamp01(state.cursor.x - yawRate * gyroSensitivity * Time.deltaTime);
-                        state.cursor.y = Mathf.Clamp01(state.cursor.y + pitchRate * gyroSensitivity * Time.deltaTime);
+                        float dt = Time.unscaledDeltaTime;
+                        state.cursor.x = Mathf.Clamp01(state.cursor.x - yawRate * gyroSensitivity * dt);
+                        state.cursor.y = Mathf.Clamp01(state.cursor.y + pitchRate * gyroSensitivity * dt);
                         state.pendingEnd = false;
-                        state.pendingUpdate = true;
+                        state.pendingUpdate = canDriveBlade;
+                        if (speed >= activeThreshold * 3.5f)
+                        {
+                            state.uiSwipePulse = true;
+                        }
                     }
-                    else if (state.blade.slicing)
+                    else if (canDriveBlade && state.blade.slicing)
                     {
                         state.pendingUpdate = false;
                         state.pendingEnd = true;
@@ -216,7 +269,8 @@ public class PlayerBladeManager : MonoBehaviour
                 {
                     state.cursor = new Vector2(Mathf.Clamp01(sx), Mathf.Clamp01(sy));
                     state.pendingEnd = false;
-                    state.pendingBegin = true;
+                    state.pendingBegin = canDriveBlade;
+                    state.uiSwipePulse = true;
                 }
                 break;
 
@@ -225,20 +279,20 @@ public class PlayerBladeManager : MonoBehaviour
                 {
                     state.cursor = new Vector2(Mathf.Clamp01(mx), Mathf.Clamp01(my));
                     state.pendingEnd = false;
-                    state.pendingUpdate = true;
+                    state.pendingUpdate = canDriveBlade;
                 }
                 break;
 
             case "recenter":
                 state.cursor = new Vector2(0.5f, 0.5f);
                 state.pendingUpdate = false;
-                state.pendingEnd = true;
-                state.blade.MoveToNormalized(state.cursor);
+                state.pendingEnd = canDriveBlade;
+                if (canDriveBlade) state.blade.MoveToNormalized(state.cursor);
                 break;
 
             case "end":
                 state.pendingUpdate = false;
-                state.pendingEnd = true;
+                state.pendingEnd = canDriveBlade;
                 break;
         }
     }
@@ -279,9 +333,11 @@ public class PlayerBladeManager : MonoBehaviour
         PlayerState state = new PlayerState
         {
             blade = instance,
+            color = color,
             lastSeenTime = Time.unscaledTime
         };
         players[playerId] = state;
+        GameManager.Instance?.RegisterPlayer(playerId);
         return state;
     }
 

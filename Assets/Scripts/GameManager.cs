@@ -1,6 +1,13 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+
+public enum GameMode
+{
+    Classic,
+    Timed
+}
 
 [DefaultExecutionOrder(-1)]
 public class GameManager : MonoBehaviour
@@ -11,78 +18,389 @@ public class GameManager : MonoBehaviour
     [SerializeField] private Spawner spawner;
     [SerializeField] private Text scoreText;
     [SerializeField] private Image fadeImage;
+    [SerializeField] private bool showMainMenuOnStart = true;
+
+    [Header("Game Modes")]
+    [SerializeField] private float timedModeSeconds = 60f;
+    [SerializeField] private int classicLives = 3;
+    [SerializeField] private int timedBombPenalty = 10;
 
     public int score { get; private set; } = 0;
+    public bool IsPaused { get; private set; }
+    public bool IsInMenu { get; private set; }
+    public bool IsGameOver { get; private set; }
+    public string GameOverReason { get; private set; } = "";
+    public GameMode CurrentMode { get; private set; } = GameMode.Classic;
+    public GameMode TimedModeValue => GameMode.Timed;
+    public float TimeRemaining { get; private set; }
+    public int LivesRemaining { get; private set; }
+    public Font ScoreFont => scoreText != null ? scoreText.font : null;
+
+    private readonly Dictionary<string, int> playerScores = new Dictionary<string, int>();
+    private readonly List<string> playerOrder = new List<string>();
+    private readonly List<Text> extraScoreTexts = new List<Text>();
 
     private void Awake()
     {
-        if (Instance != null) {
+        if (Instance != null)
+        {
             DestroyImmediate(gameObject);
-        } else {
+        }
+        else
+        {
             Instance = this;
+            if (GetComponent<DojoMenuUI>() == null)
+            {
+                gameObject.AddComponent<DojoMenuUI>();
+            }
         }
     }
 
     private void OnDestroy()
     {
-        if (Instance == this) {
+        if (Instance == this)
+        {
             Instance = null;
         }
     }
 
     private void Start()
     {
-        NewGame();
+        if (showMainMenuOnStart)
+        {
+            EnterMainMenu();
+        }
+        else
+        {
+            StartGame(GameMode.Classic);
+        }
     }
 
-    private void NewGame()
+    private void Update()
     {
+        if (IsInMenu || IsPaused || IsGameOver) return;
+
+        if (CurrentMode == GameMode.Timed)
+        {
+            TimeRemaining -= Time.deltaTime;
+            if (TimeRemaining <= 0f)
+            {
+                TimeRemaining = 0f;
+                EndGame("TIME'S UP!");
+            }
+        }
+    }
+
+    public void EnterMainMenu()
+    {
+        StopAllCoroutines();
+        if (fadeImage != null) fadeImage.color = Color.clear;
+
+        IsInMenu = true;
+        IsPaused = false;
+        IsGameOver = false;
         Time.timeScale = 1f;
 
         ClearScene();
 
-        blade.enabled = true;
-        spawner.enabled = true;
+        if (blade != null) blade.enabled = false;
+        if (spawner != null) spawner.enabled = false;
+        if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(false);
 
         score = 0;
-        scoreText.text = score.ToString();
+        UpdateScoreDisplay();
+    }
+
+    public void StartGame(GameMode mode)
+    {
+        CurrentMode = mode;
+        IsInMenu = false;
+        IsPaused = false;
+        IsGameOver = false;
+        NewGame();
+    }
+
+    public void StartGameFromMenu() => StartGame(CurrentMode);
+
+    public void RestartGame() => StartGame(CurrentMode);
+
+    public void SetPaused(bool paused)
+    {
+        if (IsInMenu || IsGameOver) return;
+
+        IsPaused = paused;
+        Time.timeScale = paused ? 0f : 1f;
+
+        if (blade != null) blade.enabled = !paused;
+        if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(!paused);
+    }
+
+    public void TogglePause()
+    {
+        if (IsInMenu || IsGameOver) return;
+        SetPaused(!IsPaused);
+    }
+
+    private void NewGame()
+    {
+        StopAllCoroutines();
+        if (fadeImage != null) fadeImage.color = Color.clear;
+
+        Time.timeScale = 1f;
+        IsPaused = false;
+        IsGameOver = false;
+        GameOverReason = "";
+
+        TimeRemaining = timedModeSeconds;
+        LivesRemaining = classicLives;
+
+        ClearScene();
+
+        if (blade != null) blade.enabled = true;
+        if (spawner != null) spawner.enabled = true;
+        if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(true);
+
+        score = 0;
+        ResetPlayerScores();
+        UpdateScoreDisplay();
     }
 
     private void ClearScene()
     {
         Fruit[] fruits = FindObjectsByType<Fruit>();
-
-        foreach (Fruit fruit in fruits) {
+        foreach (Fruit fruit in fruits)
+        {
             Destroy(fruit.gameObject);
         }
 
         Bomb[] bombs = FindObjectsByType<Bomb>();
-
-        foreach (Bomb bomb in bombs) {
+        foreach (Bomb bomb in bombs)
+        {
             Destroy(bomb.gameObject);
         }
     }
 
-    public void IncreaseScore(int points)
+    public void RegisterPlayer(string playerId)
     {
+        if (string.IsNullOrEmpty(playerId)) return;
+        if (!playerScores.ContainsKey(playerId))
+        {
+            playerScores[playerId] = 0;
+            playerOrder.Add(playerId);
+            UpdateScoreDisplay();
+        }
+    }
+
+    private void ResetPlayerScores()
+    {
+        for (int i = 0; i < playerOrder.Count; i++)
+        {
+            playerScores[playerOrder[i]] = 0;
+        }
+    }
+
+    public void IncreaseScore(int points, string playerId = "local")
+    {
+        if (IsGameOver) return;
+        if (string.IsNullOrEmpty(playerId)) playerId = "local";
+        RegisterPlayer(playerId);
+
         score += points;
-        scoreText.text = score.ToString();
+        playerScores[playerId] += points;
+        UpdateScoreDisplay();
 
         float hiscore = PlayerPrefs.GetFloat("hiscore", 0);
-
         if (score > hiscore)
         {
-            hiscore = score;
-            PlayerPrefs.SetFloat("hiscore", hiscore);
+            PlayerPrefs.SetFloat("hiscore", score);
+        }
+    }
+
+    public void NotifyMissedFruit()
+    {
+        if (IsInMenu || IsGameOver || CurrentMode != GameMode.Classic) return;
+
+        LivesRemaining = Mathf.Max(0, LivesRemaining - 1);
+        if (LivesRemaining <= 0)
+        {
+            EndGame("3 FRUITS MISSED!");
+        }
+    }
+
+    private void UpdateScoreDisplay()
+    {
+        if (scoreText == null) return;
+
+        if (IsInMenu || IsGameOver)
+        {
+            scoreText.gameObject.SetActive(false);
+            for (int i = 0; i < extraScoreTexts.Count; i++)
+            {
+                if (extraScoreTexts[i] != null) extraScoreTexts[i].gameObject.SetActive(false);
+            }
+            return;
+        }
+
+        scoreText.gameObject.SetActive(true);
+
+        if (playerOrder.Count == 0)
+        {
+            scoreText.text = score.ToString();
+            for (int i = 0; i < extraScoreTexts.Count; i++)
+            {
+                if (extraScoreTexts[i] != null) extraScoreTexts[i].gameObject.SetActive(false);
+            }
+            return;
+        }
+
+        // Primary counter stays in its exact original style for player 0
+        string primaryId = playerOrder[0];
+        scoreText.text = playerScores[primaryId].ToString();
+        if (primaryId != "local" && PlayerBladeManager.Instance != null)
+        {
+            scoreText.color = PlayerBladeManager.Instance.GetPlayerColor(primaryId);
+        }
+        else
+        {
+            scoreText.color = new Color(1f, 0.8784314f, 0f, 1f);
+        }
+
+        // Additional players get matching cloned counters stacked directly below
+        EnsureExtraScoreCount(playerOrder.Count - 1);
+        RectTransform baseRt = scoreText.GetComponent<RectTransform>();
+
+        for (int i = 1; i < playerOrder.Count; i++)
+        {
+            int extraIdx = i - 1;
+            Text extra = extraScoreTexts[extraIdx];
+            extra.gameObject.SetActive(true);
+
+            RectTransform rt = extra.GetComponent<RectTransform>();
+            rt.anchoredPosition = baseRt.anchoredPosition + new Vector2(0f, -72f * i);
+
+            string id = playerOrder[i];
+            extra.text = playerScores[id].ToString();
+            extra.color = id == "local"
+                ? Color.white
+                : (PlayerBladeManager.Instance != null ? PlayerBladeManager.Instance.GetPlayerColor(id) : Color.cyan);
+        }
+
+        for (int i = playerOrder.Count - 1; i < extraScoreTexts.Count; i++)
+        {
+            if (extraScoreTexts[i] != null) extraScoreTexts[i].gameObject.SetActive(false);
+        }
+    }
+
+    private void EnsureExtraScoreCount(int needed)
+    {
+        while (extraScoreTexts.Count < needed)
+        {
+            GameObject clone = Instantiate(scoreText.gameObject, scoreText.transform.parent, false);
+            clone.name = $"ScoreText_Player_{extraScoreTexts.Count + 2}";
+            Text t = clone.GetComponent<Text>();
+            t.raycastTarget = false;
+            extraScoreTexts.Add(t);
+        }
+    }
+
+    public struct PlayerResult
+    {
+        public string label;
+        public int score;
+        public Color color;
+    }
+
+    public void GetFinalResults(List<PlayerResult> results, out string winnerBanner)
+    {
+        results.Clear();
+        winnerBanner = string.Empty;
+
+        int phoneIdx = 1;
+        for (int i = 0; i < playerOrder.Count; i++)
+        {
+            string id = playerOrder[i];
+            string label = id == "local" ? "MOUSE" : $"P{phoneIdx++}";
+            Color c = id == "local"
+                ? new Color(1f, 0.88f, 0.2f, 1f)
+                : (PlayerBladeManager.Instance != null ? PlayerBladeManager.Instance.GetPlayerColor(id) : Color.cyan);
+            results.Add(new PlayerResult { label = label, score = playerScores[id], color = c });
+        }
+
+        if (results.Count >= 2)
+        {
+            int bestScore = -1;
+            int bestIdx = 0;
+            bool tie = false;
+
+            for (int i = 0; i < results.Count; i++)
+            {
+                if (results[i].score > bestScore)
+                {
+                    bestScore = results[i].score;
+                    bestIdx = i;
+                    tie = false;
+                }
+                else if (results[i].score == bestScore)
+                {
+                    tie = true;
+                }
+            }
+
+            winnerBanner = tie ? "IT'S A TIE!" : $"{results[bestIdx].label} WON!";
         }
     }
 
     public void Explode()
     {
-        blade.enabled = false;
-        spawner.enabled = false;
+        if (IsGameOver) return;
+
+        if (CurrentMode == GameMode.Timed)
+        {
+            // In Timed mode, bombs deduct points with a brief flash instead of ending the round
+            for (int i = 0; i < playerOrder.Count; i++)
+            {
+                string id = playerOrder[i];
+                playerScores[id] = Mathf.Max(0, playerScores[id] - timedBombPenalty);
+            }
+            score = Mathf.Max(0, score - timedBombPenalty);
+            UpdateScoreDisplay();
+            StartCoroutine(BriefFlash());
+            return;
+        }
+
+        if (blade != null) blade.enabled = false;
+        if (spawner != null) spawner.enabled = false;
+        if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(false);
 
         StartCoroutine(ExplodeSequence());
+    }
+
+    private void EndGame(string reason)
+    {
+        IsGameOver = true;
+        IsPaused = false;
+        GameOverReason = reason;
+        Time.timeScale = 0f;
+
+        if (blade != null) blade.enabled = false;
+        if (spawner != null) spawner.enabled = false;
+        if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(false);
+
+        UpdateScoreDisplay();
+    }
+
+    private IEnumerator BriefFlash()
+    {
+        if (fadeImage == null) yield break;
+        fadeImage.color = new Color(1f, 0.35f, 0.15f, 0.45f);
+        float elapsed = 0f;
+        while (elapsed < 0.35f)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            fadeImage.color = Color.Lerp(new Color(1f, 0.35f, 0.15f, 0.45f), Color.clear, elapsed / 0.35f);
+            yield return null;
+        }
+        fadeImage.color = Color.clear;
     }
 
     private IEnumerator ExplodeSequence()
@@ -90,34 +408,18 @@ public class GameManager : MonoBehaviour
         float elapsed = 0f;
         float duration = 0.5f;
 
-        // Fade to white
         while (elapsed < duration)
         {
             float t = Mathf.Clamp01(elapsed / duration);
-            fadeImage.color = Color.Lerp(Color.clear, Color.white, t);
-
+            if (fadeImage != null) fadeImage.color = Color.Lerp(Color.clear, Color.white, t);
             Time.timeScale = 1f - t;
             elapsed += Time.unscaledDeltaTime;
-
             yield return null;
         }
 
-        yield return new WaitForSecondsRealtime(1f);
+        yield return new WaitForSecondsRealtime(0.6f);
 
-        NewGame();
-
-        elapsed = 0f;
-
-        // Fade back in
-        while (elapsed < duration)
-        {
-            float t = Mathf.Clamp01(elapsed / duration);
-            fadeImage.color = Color.Lerp(Color.white, Color.clear, t);
-
-            elapsed += Time.unscaledDeltaTime;
-
-            yield return null;
-        }
+        if (fadeImage != null) fadeImage.color = Color.clear;
+        EndGame("BOMB HIT!");
     }
-
 }

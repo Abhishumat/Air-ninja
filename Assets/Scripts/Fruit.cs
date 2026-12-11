@@ -8,9 +8,15 @@ public class Fruit : MonoBehaviour
     [Header("Visual Polish")]
     [SerializeField] private bool autoDetectKind = true;
     [SerializeField] private FruitKind fruitKind = FruitKind.Watermelon;
+    [SerializeField] private FruitDefinition customDefinition;
     [SerializeField] private Material dropletMaterial;
     [SerializeField] private Material stemMaterial;
     [SerializeField] private Material leafMaterial;
+
+    private Color? customJuiceColor;
+    private bool configuredCustom;
+    private bool hasEnteredPlayfield;
+    private bool wasSliced;
 
     private Rigidbody fruitRigidbody;
     private Collider fruitCollider;
@@ -24,12 +30,19 @@ public class Fruit : MonoBehaviour
         fruitCollider = GetComponent<Collider>();
         juiceEffect = GetComponentInChildren<ParticleSystem>();
 
-        if (autoDetectKind)
+        if (customDefinition != null && !configuredCustom)
         {
-            fruitKind = DetectKindFromName(gameObject.name);
+            ConfigureCustomFruit(customDefinition);
         }
+        else if (!configuredCustom)
+        {
+            if (autoDetectKind)
+            {
+                fruitKind = DetectKindFromName(gameObject.name);
+            }
 
-        ApplyEnhancedVisuals();
+            ApplyEnhancedVisuals();
+        }
     }
 
     private static FruitKind DetectKindFromName(string objName)
@@ -44,6 +57,8 @@ public class Fruit : MonoBehaviour
 
     private Color GetJuiceColor()
     {
+        if (customJuiceColor.HasValue) return customJuiceColor.Value;
+
         switch (fruitKind)
         {
             case FruitKind.Apple: return new Color(0.92f, 0.24f, 0.18f, 1f);
@@ -54,6 +69,116 @@ public class Fruit : MonoBehaviour
             default:
                 return new Color(0.95f, 0.16f, 0.22f, 1f);
         }
+    }
+
+    public void ConfigureCustomFruit(FruitDefinition def)
+    {
+        if (def == null || def.modelPrefab == null) return;
+
+        configuredCustom = true;
+        customDefinition = def;
+        points = def.points;
+        customJuiceColor = def.juiceColor;
+        gameObject.name = def.fruitName;
+        transform.localScale = Vector3.one;
+
+        Mesh wholeMesh = MeshSlicer.ExtractNormalizedMesh(def.modelPrefab, 1.95f * def.scale, out Material[] baseMats);
+        Material[] stylizedMats = BuildStylizedMaterialArray(baseMats, def.materialOverrides);
+
+        Material capMat = def.insideCapMaterial;
+        if (capMat == null)
+        {
+            Shader stylized = Shader.Find("FruitNinja/StylizedFruit");
+            capMat = new Material(stylized != null ? stylized : Shader.Find("Standard"));
+            capMat.color = Color.Lerp(def.juiceColor, Color.white, 0.35f);
+        }
+
+        Material[] halfMats = new Material[stylizedMats.Length + 1];
+        for (int i = 0; i < stylizedMats.Length; i++) halfMats[i] = stylizedMats[i];
+        halfMats[stylizedMats.Length] = capMat;
+
+        Vector3 planeNormal = def.slicePlaneNormal.sqrMagnitude > 0.001f
+            ? def.slicePlaneNormal.normalized
+            : Vector3.up;
+        MeshSlicer.Slice(wholeMesh, planeNormal, Vector3.zero, out Mesh topMesh, out Mesh bottomMesh);
+
+        if (whole != null)
+        {
+            ApplyMeshAndMaterials(whole, wholeMesh, stylizedMats);
+        }
+
+        if (sliced != null)
+        {
+            Rigidbody[] halves = sliced.GetComponentsInChildren<Rigidbody>(true);
+            for (int h = 0; h < halves.Length && h < 2; h++)
+            {
+                bool isTop = (h == 0);
+                halves[h].transform.localRotation = Quaternion.identity;
+                ApplyMeshAndMaterials(halves[h].gameObject, isTop ? topMesh : bottomMesh, halfMats);
+
+                BoxCollider box = halves[h].GetComponent<BoxCollider>();
+                if (box != null)
+                {
+                    box.size = new Vector3(1.1f, 0.72f, 1.1f);
+                    box.center = new Vector3(0f, isTop ? 0.45f : -0.45f, 0f);
+                }
+            }
+        }
+
+        UpgradeJuiceParticles();
+    }
+
+    private static void ApplyMeshAndMaterials(GameObject root, Mesh mesh, Material[] mats)
+    {
+        MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(true);
+        for (int i = 0; i < filters.Length; i++)
+        {
+            MeshRenderer mr = filters[i].GetComponent<MeshRenderer>();
+            if (i == 0)
+            {
+                filters[i].sharedMesh = mesh;
+                filters[i].transform.localRotation = Quaternion.identity;
+                if (mr != null)
+                {
+                    mr.enabled = true;
+                    mr.sharedMaterials = mats;
+                }
+            }
+            else if (mr != null)
+            {
+                mr.enabled = false;
+            }
+        }
+    }
+
+    private static Material[] BuildStylizedMaterialArray(Material[] baseMats, Material[] overrides)
+    {
+        Shader stylized = Shader.Find("FruitNinja/StylizedFruit");
+        Material[] result = new Material[baseMats.Length];
+        for (int i = 0; i < baseMats.Length; i++)
+        {
+            Material src = (overrides != null && i < overrides.Length && overrides[i] != null)
+                ? overrides[i]
+                : baseMats[i];
+
+            if (src != null && src.shader != null && src.shader.name == "FruitNinja/StylizedFruit")
+            {
+                result[i] = src;
+                continue;
+            }
+
+            Material mat = new Material(stylized != null ? stylized : Shader.Find("Standard"));
+            if (src != null)
+            {
+                mat.color = src.HasProperty("_Color") ? src.color : Color.white;
+                if (src.HasProperty("_MainTex") && src.mainTexture != null)
+                {
+                    mat.mainTexture = src.mainTexture;
+                }
+            }
+            result[i] = mat;
+        }
+        return result;
     }
 
     private void ApplyEnhancedVisuals()
@@ -312,9 +437,27 @@ public class Fruit : MonoBehaviour
         }
     }
 
-    private void Slice(Vector3 direction, Vector3 position, float force)
+    private void Update()
     {
-        GameManager.Instance.IncreaseScore(points);
+        if (wasSliced) return;
+
+        if (!hasEnteredPlayfield && transform.position.y > -8f)
+        {
+            hasEnteredPlayfield = true;
+        }
+        else if (hasEnteredPlayfield && transform.position.y < -14f)
+        {
+            wasSliced = true;
+            GameManager.Instance?.NotifyMissedFruit();
+            Destroy(gameObject);
+        }
+    }
+
+    private void Slice(Vector3 direction, Vector3 position, float force, string playerId = "local")
+    {
+        if (wasSliced) return;
+        wasSliced = true;
+        GameManager.Instance.IncreaseScore(points, playerId);
 
         // Disable the whole fruit
         fruitCollider.enabled = false;
@@ -326,7 +469,7 @@ public class Fruit : MonoBehaviour
 
         if (DojoAtmosphere.Instance != null)
         {
-            DojoAtmosphere.Instance.SpawnSplatter(transform.position, GetJuiceColor(), transform.localScale.x * 4.2f);
+            DojoAtmosphere.Instance.SpawnSplatter(transform.position, GetJuiceColor(), transform.localScale.x * 4.2f, direction);
         }
 
         // Rotate based on the slice angle
@@ -353,7 +496,7 @@ public class Fruit : MonoBehaviour
         if (other.CompareTag("Player"))
         {
             Blade blade = other.GetComponent<Blade>();
-            Slice(blade.direction, blade.transform.position, blade.sliceForce);
+            Slice(blade.direction, blade.transform.position, blade.sliceForce, blade.playerId);
         }
     }
 }

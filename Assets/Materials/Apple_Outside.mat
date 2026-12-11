@@ -77,11 +77,11 @@ Material:
     - _RimPower: 1.62
     - _RimStrength: 0.26
     - _RimThreshold: 0.68
-    - _ShadowFeather: 0.045
-    - _ShadowThreshold: 0.08
+    - _ShadowFeather: 0.162
+    - _ShadowThreshold: 0.194
     - _SmoothnessTextureChannel: 0
-    - _SpecSize: 23.4
-    - _SpecStrength: 0.3
+    - _SpecSize: 12.9
+    - _SpecStrength: 0.128
     - _SpecularHighlights: 1
     - _SrcBlend: 1
     - _UVSec: 0

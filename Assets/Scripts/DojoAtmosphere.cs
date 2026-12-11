@@ -104,25 +104,67 @@ public class DojoAtmosphere : MonoBehaviour
         }
     }
 
-    public void SpawnSplatter(Vector3 worldPos, Color juiceColor, float scale)
+    public void SpawnSplatter(Vector3 worldPos, Color juiceColor, float scale, Vector3 sliceDirection = default)
     {
         if (splatterMaterial == null) return;
 
+        Vector2 dir2D = new Vector2(sliceDirection.x, sliceDirection.y);
+        float sliceAngle = dir2D.sqrMagnitude > 0.001f
+            ? Mathf.Atan2(dir2D.y, dir2D.x) * Mathf.Rad2Deg
+            : Random.Range(0f, 360f);
+
+        // Main directional impact splash
+        Vector3 mainScale = new Vector3(
+            scale * Random.Range(1.05f, 1.35f),
+            scale * Random.Range(0.75f, 1.05f),
+            1f
+        );
+        CreateSingleSplatter(
+            worldPos + new Vector3(Random.Range(-0.25f, 0.25f), Random.Range(-0.25f, 0.25f), 0f),
+            sliceAngle + Random.Range(-18f, 18f),
+            juiceColor,
+            mainScale,
+            Random.Range(0.10f, 0.28f)
+        );
+
+        // Satellite spray droplets along the slice arc
+        Vector2 normDir = dir2D.sqrMagnitude > 0.001f ? dir2D.normalized : Random.insideUnitCircle.normalized;
+        int droplets = Random.Range(3, 6);
+        for (int i = 0; i < droplets; i++)
+        {
+            float along = Random.Range(-1.8f, 2.2f);
+            float perp = Random.Range(-1.1f, 1.1f);
+            Vector2 perpDir = new Vector2(-normDir.y, normDir.x);
+            Vector3 offset = (Vector3)(normDir * along + perpDir * perp);
+            offset.y -= Random.Range(0f, 0.65f); // Gravity bias
+
+            float dropScale = scale * Random.Range(0.22f, 0.52f);
+            CreateSingleSplatter(
+                worldPos + offset,
+                Random.Range(0f, 360f),
+                Color.Lerp(juiceColor, Color.white, Random.Range(0f, 0.12f)),
+                new Vector3(dropScale * Random.Range(0.85f, 1.3f), dropScale, 1f),
+                Random.Range(0.05f, 0.22f)
+            );
+        }
+    }
+
+    private void CreateSingleSplatter(Vector3 worldPos, float zAngle, Color juiceColor, Vector3 scaleVec, float drip)
+    {
         var go = new GameObject("JuiceSplatter");
-        // Place just in front of the background wall (z = 5)
         go.transform.position = new Vector3(
-            worldPos.x + Random.Range(-0.35f, 0.35f),
-            worldPos.y + Random.Range(-0.35f, 0.35f),
+            worldPos.x,
+            worldPos.y,
             4.88f + Random.Range(-0.04f, 0.04f)
         );
-        go.transform.rotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+        go.transform.rotation = Quaternion.Euler(0f, 0f, zAngle);
 
         var mf = go.AddComponent<MeshFilter>();
         mf.sharedMesh = quadMesh;
         go.AddComponent<MeshRenderer>();
 
         var splat = go.AddComponent<JuiceSplatter>();
-        splat.Initialize(splatterMaterial, juiceColor, scale * Random.Range(0.9f, 1.25f));
+        splat.Initialize(splatterMaterial, juiceColor, scaleVec, Random.Range(0f, 100f), drip);
     }
 
     private void SetupVignetteOverlay()
