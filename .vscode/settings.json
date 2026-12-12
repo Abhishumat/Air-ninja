@@ -56,5 +56,5 @@
         "temp/": true,
         "Temp/": true
     },
-    "dotnet.defaultSolution": "unity-fruit-ninja-tutorial-main.slnx"
+    "dotnet.defaultSolution": "ninja-fruit-vr.slnx"
 }
