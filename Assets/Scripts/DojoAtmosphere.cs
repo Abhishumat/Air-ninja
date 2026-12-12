@@ -32,6 +32,8 @@ public class DojoAtmosphere : MonoBehaviour
 
     private Mesh quadMesh;
 
+    public float BackstopZ { get; private set; } = 3.65f;
+
     private void Awake()
     {
         if (Instance != null && Instance != this)
@@ -42,10 +44,32 @@ public class DojoAtmosphere : MonoBehaviour
         Instance = this;
         quadMesh = CreateQuadMesh();
         ResolveBackgroundRenderer();
+        SetupBackstopCollider();
         SyncWoodNormalsToSplatterShader();
         SetupVignetteOverlay();
         SetupDustMotes();
         EnsureCameraPainterlyPostProcess();
+    }
+
+    private void SetupBackstopCollider()
+    {
+        float bgZ = backgroundRenderer != null ? backgroundRenderer.transform.position.z : 5.0f;
+        BackstopZ = Mathf.Max(2.8f, bgZ - 1.35f);
+
+        GameObject wall = new GameObject("DojoBackstopCollider");
+        wall.transform.SetParent(transform, false);
+        wall.transform.position = new Vector3(0f, 0f, BackstopZ + 1.5f);
+
+        BoxCollider box = wall.AddComponent<BoxCollider>();
+        box.size = new Vector3(120f, 90f, 3.0f);
+        box.isTrigger = false;
+        box.sharedMaterial = new PhysicsMaterial("DojoWallBounce")
+        {
+            bounciness = 0.52f,
+            dynamicFriction = 0.2f,
+            staticFriction = 0.2f,
+            bounceCombine = PhysicsMaterialCombine.Maximum
+        };
     }
 
     private static void EnsureCameraPainterlyPostProcess()

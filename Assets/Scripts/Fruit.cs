@@ -509,7 +509,7 @@ public class Fruit : MonoBehaviour
                 Bounds b = wf.sharedMesh.bounds;
                 wholeSolid.center = b.center;
                 float maxExt = Mathf.Max(b.extents.x, b.extents.y, b.extents.z);
-                wholeSolid.radius = Mathf.Clamp(maxExt * 0.78f, 0.34f, 0.86f);
+                wholeSolid.radius = Mathf.Clamp(maxExt * 0.90f, 0.42f, 0.95f);
             }
             else
             {
@@ -524,7 +524,8 @@ public class Fruit : MonoBehaviour
             for (int i = 0; i < halves.Length; i++)
             {
                 halves[i].collisionDetectionMode = CollisionDetectionMode.Continuous;
-                halves[i].constraints |= RigidbodyConstraints.FreezePositionZ;
+                // Keep sliced halves free on Z so cut pieces tumble toward camera (DoF) & bounce off dojo wall
+                halves[i].constraints &= ~RigidbodyConstraints.FreezePositionZ;
                 BoxCollider box = halves[i].GetComponent<BoxCollider>();
                 if (box != null)
                 {
@@ -744,7 +745,8 @@ public class Fruit : MonoBehaviour
             }
         }
 
-        // Propel halves directly away from the cut plane; smaller off-center piece pops faster
+        // Propel halves away from the cut plane with 3D depth scatter toward camera for Depth of Field
+        bool flipDepthDirection = Random.value < 0.5f;
         for (int i = 0; i < slices.Length; i++)
         {
             Rigidbody slice = slices[i];
@@ -757,14 +759,43 @@ public class Fruit : MonoBehaviour
             float pieceShare = (i == 0) ? topFraction : (1f - topFraction);
             float splitStrength = Mathf.Lerp(2.75f, 1.35f, pieceShare);
 
-            Vector3 splitImpulse = worldNormal * (sign * splitStrength);
+            bool forwardHalf = (i == 0) ? flipDepthDirection : !flipDepthDirection;
+            float zImpulse = forwardHalf ? -Random.Range(2.4f, 5.2f) : Random.Range(-1.2f, 2.2f);
+
+            Vector3 splitImpulse = worldNormal * (sign * splitStrength) + Vector3.forward * zImpulse;
             Vector3 carryImpulse = cutDir * (force * 0.42f);
             slice.AddForce(carryImpulse + splitImpulse, ForceMode.Impulse);
 
-            // Peel halves outward around the blade cut line
+            // Peel halves outward around the blade cut line with 3D tumble
             Vector3 peelTorque = cutDir * (sign * Mathf.Lerp(4.4f, 2.3f, pieceShare))
-                               + Vector3.forward * (sign * -1.4f);
+                               + Vector3.forward * (sign * -1.4f)
+                               + Vector3.right * Random.Range(-1.4f, 1.4f);
             slice.AddTorque(peelTorque, ForceMode.Impulse);
+        }
+    }
+
+    private void FixedUpdate()
+    {
+        if (!wasSliced || sliced == null || !sliced.activeInHierarchy) return;
+
+        float maxZ = DojoAtmosphere.Instance != null ? DojoAtmosphere.Instance.BackstopZ : 3.65f;
+        Rigidbody[] halves = sliced.GetComponentsInChildren<Rigidbody>(true);
+        for (int i = 0; i < halves.Length; i++)
+        {
+            Rigidbody rb = halves[i];
+            if (rb == null) continue;
+            Vector3 pos = rb.position;
+            if (pos.z > maxZ)
+            {
+                pos.z = maxZ;
+                rb.position = pos;
+                Vector3 vel = rb.linearVelocity;
+                if (vel.z > 0f)
+                {
+                    vel.z = -vel.z * 0.52f;
+                    rb.linearVelocity = vel;
+                }
+            }
         }
     }
 
@@ -936,7 +967,7 @@ public class Fruit : MonoBehaviour
             {
                 Bounds b = halfMesh.bounds;
                 box.center = b.center;
-                box.size = Vector3.Max(b.size * 0.92f, new Vector3(0.22f, 0.22f, 0.22f));
+                box.size = Vector3.Max(b.size * 1.04f, new Vector3(0.28f, 0.28f, 0.28f));
                 box.isTrigger = false;
                 if (bouncyMaterialCache != null) box.sharedMaterial = bouncyMaterialCache;
             }

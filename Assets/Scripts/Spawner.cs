@@ -206,7 +206,7 @@ public class Spawner : MonoBehaviour
                 if (d < minDist) minDist = d;
             }
 
-            if (minDist >= 2.25f)
+            if (minDist >= 2.65f)
             {
                 currentWavePositions.Add(candidate);
                 return candidate;
