@@ -18,6 +18,7 @@ public class BombVisuals : MonoBehaviour
     {
         // Replace UV-less FBX sphere mesh with UV-mapped sphere mesh so cast-iron & red emblem render crisply
         Mesh sphereMesh = FruitMeshFactory.GetMeshes(FruitKind.BombSphere).whole;
+        StylizedMeshUtility.BakeSmoothOutlineNormals(sphereMesh);
         Transform sphere = transform.Find("Sphere");
         if (sphere != null)
         {

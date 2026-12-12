@@ -9,6 +9,12 @@ using UnityEngine.UI;
 /// </summary>
 public class DojoMenuUI : MonoBehaviour
 {
+    public static DojoMenuUI Instance { get; private set; }
+
+    [Header("Branding")]
+    [SerializeField] private string gameTitleOverride = "";
+    [SerializeField] private string gameSubtitleOverride = "";
+
     [Header("Typography")]
     [SerializeField] private Font dojoFont;
 
@@ -47,6 +53,30 @@ public class DojoMenuUI : MonoBehaviour
     private readonly Dictionary<string, Button> hoveredButtons = new Dictionary<string, Button>();
     private readonly Dictionary<string, float> hoverTimers = new Dictionary<string, float>();
     private float uiClickCooldown;
+
+    private struct FloatingPopup
+    {
+        public RectTransform rect;
+        public Text text;
+        public float elapsed;
+        public float duration;
+        public float riseDistance;
+        public Vector2 startPos;
+        public Color baseColor;
+    }
+
+    private readonly List<FloatingPopup> activePopups = new List<FloatingPopup>();
+    private Camera cachedMainCamera;
+
+    private void Awake()
+    {
+        Instance = this;
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
 
     private void Start()
     {
@@ -106,6 +136,82 @@ public class DojoMenuUI : MonoBehaviour
         RefreshPhoneIndicators();
         RefreshHudModeStatus();
         UpdateAirSwordUiCursors();
+        UpdateFloatingPopups();
+    }
+
+    public void ShowFloatingPopup(Vector3 worldPos, string message, Color color,
+        float fontSize = 32f, float duration = 0.78f, float riseDistance = 54f)
+    {
+        if (targetCanvas == null) return;
+        if (cachedMainCamera == null) cachedMainCamera = Camera.main;
+        if (cachedMainCamera == null) return;
+
+        Vector3 screenPos = cachedMainCamera.WorldToScreenPoint(worldPos);
+        if (screenPos.z < 0f) return;
+
+        RectTransform canvasRect = targetCanvas.GetComponent<RectTransform>();
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPos, null, out Vector2 localPos))
+        {
+            return;
+        }
+
+        Vector2 halfCanvas = canvasRect.rect.size * 0.5f;
+        localPos.x = Mathf.Clamp(localPos.x, -halfCanvas.x + 140f, halfCanvas.x - 140f);
+        localPos.y = Mathf.Clamp(localPos.y, -halfCanvas.y + 80f, halfCanvas.y - 95f);
+
+        Text txt = CreateStyledText(
+            "FloatingPopup", targetCanvas.transform, message,
+            Mathf.RoundToInt(fontSize), localPos, new Vector2(420f, 80f),
+            color, TextAnchor.MiddleCenter
+        );
+        txt.rectTransform.localScale = Vector3.one * 1.22f;
+
+        activePopups.Add(new FloatingPopup
+        {
+            rect = txt.rectTransform,
+            text = txt,
+            elapsed = 0f,
+            duration = duration,
+            riseDistance = riseDistance,
+            startPos = localPos,
+            baseColor = color
+        });
+    }
+
+    private void UpdateFloatingPopups()
+    {
+        for (int i = activePopups.Count - 1; i >= 0; i--)
+        {
+            FloatingPopup p = activePopups[i];
+            if (p.rect == null || p.text == null)
+            {
+                activePopups.RemoveAt(i);
+                continue;
+            }
+
+            p.elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(p.elapsed / p.duration);
+
+            p.rect.anchoredPosition = p.startPos + Vector2.up * (p.riseDistance * Mathf.SmoothStep(0f, 1f, t));
+            float scale = t < 0.16f
+                ? Mathf.Lerp(1.22f, 1.0f, t / 0.16f)
+                : Mathf.Lerp(1.0f, 1.03f, (t - 0.16f) / 0.84f);
+            p.rect.localScale = Vector3.one * scale;
+
+            Color c = p.baseColor;
+            c.a = t < 0.55f ? p.baseColor.a : Mathf.Lerp(p.baseColor.a, 0f, (t - 0.55f) / 0.45f);
+            p.text.color = c;
+
+            if (p.elapsed >= p.duration)
+            {
+                Destroy(p.rect.gameObject);
+                activePopups.RemoveAt(i);
+            }
+            else
+            {
+                activePopups[i] = p;
+            }
+        }
     }
 
     private void RefreshVisibility()
@@ -150,14 +256,19 @@ public class DojoMenuUI : MonoBehaviour
                 endWinnerText.gameObject.SetActive(true);
                 endWinnerText.text = winnerBanner;
 
-                // Tint winner banner to the winning player's color
                 Color winCol = new Color(1f, 0.86f, 0.25f, 1f);
-                int best = -1;
-                foreach (var r in resultBuffer)
+                if (winnerBanner != "IT'S A TIE!")
                 {
-                    if (r.score > best) { best = r.score; winCol = r.color; }
+                    foreach (var r in resultBuffer)
+                    {
+                        if (winnerBanner.StartsWith(r.label + " ", System.StringComparison.Ordinal))
+                        {
+                            winCol = r.color;
+                            break;
+                        }
+                    }
                 }
-                endWinnerText.color = winnerBanner == "IT'S A TIE!" ? new Color(1f, 0.86f, 0.25f, 1f) : winCol;
+                endWinnerText.color = winCol;
             }
 
             if (endScoreSummaryText != null)
@@ -402,16 +513,31 @@ public class DojoMenuUI : MonoBehaviour
 
     private void BuildMainMenu()
     {
-        mainMenuPanel = CreateOverlayPanel("MainMenuPanel", new Color(0.05f, 0.03f, 0.02f, 0.72f));
+        bool isAirNinja = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name
+            .IndexOf("AirNinja", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        string resolvedTitle = !string.IsNullOrEmpty(gameTitleOverride)
+            ? gameTitleOverride
+            : (isAirNinja ? "AIR NINJA" : "FRUIT NINJA");
+        string resolvedSubtitle = !string.IsNullOrEmpty(gameSubtitleOverride)
+            ? gameSubtitleOverride
+            : (isAirNinja ? "MOONLIT NIGHT  AIR-SWORD  DOJO" : "DOJO  AIR-SWORD  EDITION");
+        Color titleColor = isAirNinja
+            ? new Color(0.56f, 0.90f, 1.00f, 1f)
+            : new Color(1f, 0.84f, 0.28f, 1f);
+        Color panelColor = isAirNinja
+            ? new Color(0.03f, 0.06f, 0.14f, 0.74f)
+            : new Color(0.05f, 0.03f, 0.02f, 0.72f);
+
+        mainMenuPanel = CreateOverlayPanel("MainMenuPanel", panelColor);
 
         CreateStyledText(
-            "Title", mainMenuPanel.transform, "FRUIT NINJA",
+            "Title", mainMenuPanel.transform, resolvedTitle,
             92, new Vector2(0f, 205f), new Vector2(900f, 120f),
-            new Color(1f, 0.84f, 0.28f, 1f), TextAnchor.MiddleCenter
+            titleColor, TextAnchor.MiddleCenter
         );
 
         CreateStyledText(
-            "Subtitle", mainMenuPanel.transform, "DOJO  AIR-SWORD  EDITION",
+            "Subtitle", mainMenuPanel.transform, resolvedSubtitle,
             28, new Vector2(0f, 135f), new Vector2(700f, 48f),
             new Color(0.95f, 0.88f, 0.74f, 0.9f), TextAnchor.MiddleCenter
         );

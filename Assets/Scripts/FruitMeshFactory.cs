@@ -8,7 +8,12 @@ public enum FruitKind
     Orange,
     Lemon,
     Kiwi,
-    BombSphere
+    BombSphere,
+    Banana,
+    Mango,
+    Strawberry,
+    Pineapple,
+    Pear
 }
 
 public static class FruitMeshFactory
@@ -156,6 +161,7 @@ public static class FruitMeshFactory
         BlendSeamNormals(mesh, stride, latSegs + 1);
         mesh.RecalculateTangents();
         mesh.RecalculateBounds();
+        StylizedMeshUtility.BakeSmoothOutlineNormals(mesh);
         return mesh;
     }
 
@@ -269,6 +275,7 @@ public static class FruitMeshFactory
 
         mesh.RecalculateTangents();
         mesh.RecalculateBounds();
+        StylizedMeshUtility.BakeSmoothOutlineNormals(mesh);
         return mesh;
     }
 

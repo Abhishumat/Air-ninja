@@ -294,6 +294,23 @@ public class PlayerBladeManager : MonoBehaviour
                 state.pendingUpdate = false;
                 state.pendingEnd = canDriveBlade;
                 break;
+
+            case "disconnect":
+                DisconnectPlayer(playerId);
+                break;
+        }
+    }
+
+    private void DisconnectPlayer(string playerId)
+    {
+        if (players.TryGetValue(playerId, out PlayerState st))
+        {
+            if (st.blade != null)
+            {
+                Destroy(st.blade.gameObject);
+            }
+            players.Remove(playerId);
+            Debug.Log($"[PlayerBladeManager] Player disconnected: {playerId}");
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Collider))]
@@ -33,6 +34,7 @@ public class Spawner : MonoBehaviour
     public float maxSpinSpeed = 4.5f;
 
     private int waveIndex;
+    private readonly List<Vector3> currentWavePositions = new List<Vector3>();
 
     private void Awake()
     {
@@ -57,6 +59,7 @@ public class Spawner : MonoBehaviour
         while (enabled)
         {
             waveIndex++;
+            currentWavePositions.Clear();
 
             // Difficulty ramps from 0.0 (wave 1) -> 1.0 (around wave 16+)
             float difficulty = Mathf.Clamp01((waveIndex - 1) / 15f);
@@ -144,12 +147,7 @@ public class Spawner : MonoBehaviour
             prefab = isCustom ? fruitPrefabs[0] : fruitPrefabs[pick];
         }
 
-        Vector3 position = new Vector3
-        {
-            x = Random.Range(spawnArea.bounds.min.x, spawnArea.bounds.max.x),
-            y = Random.Range(spawnArea.bounds.min.y, spawnArea.bounds.max.y),
-            z = Random.Range(spawnArea.bounds.min.z, spawnArea.bounds.max.z)
-        };
+        Vector3 position = PickNonOverlappingSpawnPosition();
 
         // Bias inward toward screen center so edge spawns arc gracefully across the playfield
         float centerBiasAngle = Mathf.Clamp(-position.x * 1.4f, minAngle, maxAngle);
@@ -182,5 +180,46 @@ public class Spawner : MonoBehaviour
             Vector3 spinAxis = Random.onUnitSphere;
             rb.AddTorque(spinAxis * Random.Range(minSpinSpeed, maxSpinSpeed), ForceMode.Impulse);
         }
+    }
+
+    private Vector3 PickNonOverlappingSpawnPosition()
+    {
+        Bounds bounds = spawnArea.bounds;
+        Vector3 bestPos = Vector3.zero;
+        float bestMinDist = -1f;
+
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            Vector3 candidate = new Vector3(
+                Random.Range(bounds.min.x, bounds.max.x),
+                Random.Range(bounds.min.y, bounds.max.y),
+                0f
+            );
+
+            float minDist = float.MaxValue;
+            for (int i = 0; i < currentWavePositions.Count; i++)
+            {
+                float d = Vector2.Distance(
+                    new Vector2(candidate.x, candidate.y),
+                    new Vector2(currentWavePositions[i].x, currentWavePositions[i].y)
+                );
+                if (d < minDist) minDist = d;
+            }
+
+            if (minDist >= 2.25f)
+            {
+                currentWavePositions.Add(candidate);
+                return candidate;
+            }
+
+            if (minDist > bestMinDist)
+            {
+                bestMinDist = minDist;
+                bestPos = candidate;
+            }
+        }
+
+        currentWavePositions.Add(bestPos);
+        return bestPos;
     }
 }

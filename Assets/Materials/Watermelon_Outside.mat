@@ -12,10 +12,9 @@ Material:
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
-  m_InvalidKeywords:
-  - _NORMALMAP
+  m_InvalidKeywords: []
   m_LightmapFlags: 4
-  m_EnableInstancingVariants: 0
+  m_EnableInstancingVariants: 1
   m_DoubleSidedGI: 0
   m_CustomRenderQueue: -1
   stringTagMap: {}
@@ -28,18 +27,6 @@ Material:
         m_Texture: {fileID: 2800000, guid: d8c1f6b4e0123e8e35f664dd73e8891e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
-    - _DetailAlbedoMap:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
-    - _DetailMask:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
-    - _DetailNormalMap:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
     - _EmissionMap:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
@@ -48,51 +35,27 @@ Material:
         m_Texture: {fileID: 2800000, guid: 23334e882c6d092fdaa8308e24f50111, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
-    - _MetallicGlossMap:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
-    - _OcclusionMap:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
-    - _ParallaxMap:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BumpScale: 0.8
-    - _Cutoff: 0.5
-    - _DetailNormalMapScale: 1
-    - _DstBlend: 0
-    - _GlossMapScale: 1
-    - _Glossiness: 0.58
-    - _GlossyReflections: 1
-    - _Metallic: 0
-    - _Mode: 0
-    - _OcclusionStrength: 1
-    - _OutlineWidth: 0.022
-    - _Parallax: 0.02
-    - _RimPower: 3.1
-    - _RimStrength: 0.279
-    - _RimThreshold: 0.95
-    - _ShadowFeather: 0.045
-    - _ShadowThreshold: 0.08
-    - _SmoothnessTextureChannel: 0
-    - _SpecSize: 48
-    - _SpecStrength: 0.3
-    - _SpecularHighlights: 1
-    - _SrcBlend: 1
-    - _UVSec: 0
-    - _WrapFactor: 0.16
-    - _ZWrite: 1
+    - _BrushScale: 7.5
+    - _BrushStrength: 0.045
+    - _BumpScale: 0.08
+    - _FacetVariation: 0.115
+    - _GlossSheen: 0.04
+    - _OutlineWidth: 0.0
+    - _RimStrength: 0.12
+    - _RimThreshold: 0.56
+    - _ShadowFeather: 0.28
+    - _ShadowThreshold: -0.02
+    - _SpecSize: 9
+    - _SpecStrength: 0.06
+    - _SubsurfaceStrength: 0.12
     m_Colors:
     - _Color: {r: 1, g: 1, b: 1, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
-    - _OutlineColor: {r: 0.11, g: 0.06, b: 0.05, a: 1}
-    - _RimColor: {r: 1, g: 0.92, b: 0.78, a: 1}
-    - _ShadowColor: {r: 0.46, g: 0.38, b: 0.54, a: 1}
-    - _ShadowTint: {r: 0.48, g: 0.42, b: 0.52, a: 1}
+    - _OutlineColor: {r: 0.12, g: 0.07, b: 0.05, a: 1}
+    - _RimColor: {r: 1, g: 0.9, b: 0.74, a: 1}
+    - _ShadowColor: {r: 0.24, g: 0.46, b: 0.34, a: 1}
+    - _SubsurfaceColor: {r: 0.45, g: 0.88, b: 0.4, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

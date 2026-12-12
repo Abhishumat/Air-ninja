@@ -188,9 +188,9 @@ public static class MeshSlicer
                 VertexData v1 = MakeVD(tris[i + 1], verts, norms, uvs);
                 VertexData v2 = MakeVD(tris[i + 2], verts, norms, uvs);
 
-                bool s0 = plane.GetSide(v0.pos);
-                bool s1 = plane.GetSide(v1.pos);
-                bool s2 = plane.GetSide(v2.pos);
+                bool s0 = plane.GetDistanceToPoint(v0.pos) >= -1e-5f;
+                bool s1 = plane.GetDistanceToPoint(v1.pos) >= -1e-5f;
+                bool s2 = plane.GetDistanceToPoint(v2.pos) >= -1e-5f;
 
                 if (s0 && s1 && s2)
                 {
@@ -284,10 +284,274 @@ public static class MeshSlicer
     {
         if (edges.Count < 3) return;
 
-        // Compute tangent basis on the cut plane for planar UVs
+        // Compute tangent basis on the cut plane for 2D triangulation and planar UVs
         Vector3 tangent = Vector3.Cross(nrm, Mathf.Abs(nrm.y) < 0.9f ? Vector3.up : Vector3.forward).normalized;
         Vector3 bitangent = Vector3.Cross(nrm, tangent).normalized;
 
+        List<List<Vector3>> loops = StitchCapLoops(edges, planePoint, tangent, bitangent);
+        if (loops.Count == 0)
+        {
+            BuildCapCentroidFallback(capSubmesh, nrm, tangent, bitangent, edges, top, bot);
+            return;
+        }
+
+        // Compute planar UV bounds from the primary (largest) loop so oval/off-center cuts map cleanly
+        List<Vector3> primaryLoop = loops[0];
+        float bestArea = 0f;
+        for (int l = 0; l < loops.Count; l++)
+        {
+            float a = Mathf.Abs(PolygonArea2D(loops[l], planePoint, tangent, bitangent));
+            if (a > bestArea)
+            {
+                bestArea = a;
+                primaryLoop = loops[l];
+            }
+        }
+
+        float minU = float.MaxValue, maxU = float.MinValue;
+        float minV = float.MaxValue, maxV = float.MinValue;
+        for (int i = 0; i < primaryLoop.Count; i++)
+        {
+            Vector3 d = primaryLoop[i] - planePoint;
+            float u = Vector3.Dot(d, tangent);
+            float v = Vector3.Dot(d, bitangent);
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+        }
+
+        float cx = (minU + maxU) * 0.5f;
+        float cy = (minV + maxV) * 0.5f;
+        float rx = Mathf.Max(0.001f, (maxU - minU) * 0.5f);
+        float ry = Mathf.Max(0.001f, (maxV - minV) * 0.5f);
+
+        Vector2 PlanarUV(Vector3 p)
+        {
+            Vector3 d = p - planePoint;
+            float u = 0.5f + ((Vector3.Dot(d, tangent) - cx) / rx) * 0.465f;
+            float v = 0.5f + ((Vector3.Dot(d, bitangent) - cy) / ry) * 0.465f;
+            return new Vector2(Mathf.Clamp(u, 0.02f, 0.98f), Mathf.Clamp(v, 0.02f, 0.98f));
+        }
+
+        for (int l = 0; l < loops.Count; l++)
+        {
+            List<Vector3> loop = loops[l];
+            if (loop.Count < 3) continue;
+
+            List<(Vector3 a, Vector3 b, Vector3 c)> capTris = EarClip2D(loop, planePoint, tangent, bitangent);
+            for (int t = 0; t < capTris.Count; t++)
+            {
+                Vector3 pa = capTris[t].a;
+                Vector3 pb = capTris[t].b;
+                Vector3 pc = capTris[t].c;
+
+                Vector3 faceN = Vector3.Cross(pb - pa, pc - pa);
+                if (faceN.sqrMagnitude < 1e-10f) continue;
+
+                // Top cap faces -nrm; bottom cap faces +nrm
+                if (Vector3.Dot(faceN, nrm) > 0f)
+                {
+                    (pb, pc) = (pc, pb);
+                }
+
+                VertexData vaTop = new VertexData { pos = pa, normal = -nrm, uv = PlanarUV(pa) };
+                VertexData vbTop = new VertexData { pos = pb, normal = -nrm, uv = PlanarUV(pb) };
+                VertexData vcTop = new VertexData { pos = pc, normal = -nrm, uv = PlanarUV(pc) };
+                top.AddTriangle(capSubmesh, vaTop, vbTop, vcTop);
+
+                VertexData vaBot = new VertexData { pos = pa, normal = nrm, uv = PlanarUV(pa) };
+                VertexData vbBot = new VertexData { pos = pc, normal = nrm, uv = PlanarUV(pc) };
+                VertexData vcBot = new VertexData { pos = pb, normal = nrm, uv = PlanarUV(pb) };
+                bot.AddTriangle(capSubmesh, vaBot, vbBot, vcBot);
+            }
+        }
+    }
+
+    private static List<List<Vector3>> StitchCapLoops(List<(Vector3 a, Vector3 b)> edges, Vector3 origin, Vector3 tangent, Vector3 bitangent)
+    {
+        Vector2Int Quantize(Vector3 p)
+        {
+            Vector3 d = p - origin;
+            return new Vector2Int(
+                Mathf.RoundToInt(Vector3.Dot(d, tangent) * 2000f),
+                Mathf.RoundToInt(Vector3.Dot(d, bitangent) * 2000f)
+            );
+        }
+
+        var adj = new Dictionary<Vector2Int, List<Vector2Int>>();
+        var posMap = new Dictionary<Vector2Int, Vector3>();
+
+        for (int i = 0; i < edges.Count; i++)
+        {
+            Vector2Int ka = Quantize(edges[i].a);
+            Vector2Int kb = Quantize(edges[i].b);
+            if (ka == kb) continue;
+
+            if (!posMap.ContainsKey(ka)) posMap[ka] = edges[i].a;
+            if (!posMap.ContainsKey(kb)) posMap[kb] = edges[i].b;
+
+            if (!adj.TryGetValue(ka, out List<Vector2Int> la)) adj[ka] = la = new List<Vector2Int>(2);
+            if (!adj.TryGetValue(kb, out List<Vector2Int> lb)) adj[kb] = lb = new List<Vector2Int>(2);
+            la.Add(kb);
+            lb.Add(ka);
+        }
+
+        var usedEdges = new HashSet<(Vector2Int, Vector2Int)>();
+        var loops = new List<List<Vector3>>();
+
+        (Vector2Int, Vector2Int) EdgeKey(Vector2Int u, Vector2Int v)
+        {
+            if (u.x < v.x || (u.x == v.x && u.y <= v.y)) return (u, v);
+            return (v, u);
+        }
+
+        foreach (var kv in adj)
+        {
+            Vector2Int start = kv.Key;
+            List<Vector2Int> nbs = kv.Value;
+            for (int i = 0; i < nbs.Count; i++)
+            {
+                Vector2Int nxt = nbs[i];
+                var ek = EdgeKey(start, nxt);
+                if (usedEdges.Contains(ek)) continue;
+
+                var loopKeys = new List<Vector2Int> { start };
+                Vector2Int prev = start;
+                Vector2Int cur = nxt;
+                usedEdges.Add(ek);
+
+                int guard = edges.Count + 8;
+                while (guard-- > 0)
+                {
+                    loopKeys.Add(cur);
+                    if (cur == start) break;
+
+                    if (!adj.TryGetValue(cur, out List<Vector2Int> curNbs)) break;
+                    Vector2Int nextNode = cur;
+                    bool found = false;
+                    for (int j = 0; j < curNbs.Count; j++)
+                    {
+                        Vector2Int cand = curNbs[j];
+                        if (cand == prev) continue;
+                        var cek = EdgeKey(cur, cand);
+                        if (!usedEdges.Contains(cek))
+                        {
+                            usedEdges.Add(cek);
+                            nextNode = cand;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) break;
+                    prev = cur;
+                    cur = nextNode;
+                }
+
+                if (loopKeys.Count >= 4 && loopKeys[loopKeys.Count - 1] == start)
+                {
+                    var pts = new List<Vector3>(loopKeys.Count - 1);
+                    for (int k = 0; k < loopKeys.Count - 1; k++)
+                    {
+                        pts.Add(posMap[loopKeys[k]]);
+                    }
+                    loops.Add(pts);
+                }
+            }
+        }
+
+        return loops;
+    }
+
+    private static float PolygonArea2D(List<Vector3> pts, Vector3 origin, Vector3 tangent, Vector3 bitangent)
+    {
+        float area = 0f;
+        int n = pts.Count;
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 d1 = pts[i] - origin;
+            Vector3 d2 = pts[(i + 1) % n] - origin;
+            float x1 = Vector3.Dot(d1, tangent), y1 = Vector3.Dot(d1, bitangent);
+            float x2 = Vector3.Dot(d2, tangent), y2 = Vector3.Dot(d2, bitangent);
+            area += x1 * y2 - x2 * y1;
+        }
+        return area * 0.5f;
+    }
+
+    private static List<(Vector3 a, Vector3 b, Vector3 c)> EarClip2D(List<Vector3> pts, Vector3 origin, Vector3 tangent, Vector3 bitangent)
+    {
+        var tris = new List<(Vector3, Vector3, Vector3)>(pts.Count);
+        var poly = new List<(Vector3 pos, float x, float y)>(pts.Count);
+
+        for (int i = 0; i < pts.Count; i++)
+        {
+            Vector3 d = pts[i] - origin;
+            poly.Add((pts[i], Vector3.Dot(d, tangent), Vector3.Dot(d, bitangent)));
+        }
+
+        if (PolygonArea2D(pts, origin, tangent, bitangent) < 0f)
+        {
+            poly.Reverse();
+        }
+
+        bool PointInTri(float px, float py, float ax, float ay, float bx, float by, float cx, float cy)
+        {
+            float d1 = (px - cx) * (ay - cy) - (ax - cx) * (py - cy);
+            float d2 = (px - ax) * (by - ay) - (bx - ax) * (py - ay);
+            float d3 = (px - bx) * (cy - by) - (cx - bx) * (py - by);
+            bool hasNeg = (d1 < -1e-6f) || (d2 < -1e-6f) || (d3 < -1e-6f);
+            bool hasPos = (d1 > 1e-6f) || (d2 > 1e-6f) || (d3 > 1e-6f);
+            return !(hasNeg && hasPos);
+        }
+
+        int guard = 0;
+        while (poly.Count > 3 && guard++ < 512)
+        {
+            bool earFound = false;
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var a = poly[(i - 1 + n) % n];
+                var b = poly[i];
+                var c = poly[(i + 1) % n];
+
+                float cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                if (cross <= 1e-7f) continue;
+
+                bool inside = false;
+                for (int j = 0; j < n; j++)
+                {
+                    if (j == (i - 1 + n) % n || j == i || j == (i + 1) % n) continue;
+                    var p = poly[j];
+                    if (PointInTri(p.x, p.y, a.x, a.y, b.x, b.y, c.x, c.y))
+                    {
+                        inside = true;
+                        break;
+                    }
+                }
+
+                if (!inside)
+                {
+                    tris.Add((a.pos, b.pos, c.pos));
+                    poly.RemoveAt(i);
+                    earFound = true;
+                    break;
+                }
+            }
+            if (!earFound) break;
+        }
+
+        if (poly.Count == 3)
+        {
+            tris.Add((poly[0].pos, poly[1].pos, poly[2].pos));
+        }
+
+        return tris;
+    }
+
+    private static void BuildCapCentroidFallback(int capSubmesh, Vector3 nrm, Vector3 tangent, Vector3 bitangent,
+        List<(Vector3 a, Vector3 b)> edges, MeshBuilder top, MeshBuilder bot)
+    {
         Vector3 centroid = Vector3.zero;
         for (int i = 0; i < edges.Count; i++)
         {
@@ -315,7 +579,6 @@ public static class MeshSlicer
             Vector3 pA = edges[i].a;
             Vector3 pB = edges[i].b;
 
-            // Ensure consistent winding for top (-nrm) and bottom (+nrm)
             Vector3 cross = Vector3.Cross(pA - centroid, pB - centroid);
             bool sameDir = Vector3.Dot(cross, nrm) >= 0f;
 

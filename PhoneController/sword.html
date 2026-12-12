@@ -43,7 +43,8 @@
       border-radius: 10px;
       cursor: pointer;
     }
-    #start { background: #22c55e; color: #052e16; }
+    #start { background: #22c55e; color: #052e16; transition: background 0.15s ease, color 0.15s ease; }
+    #start.connected { background: #ef4444; color: #ffffff; }
     #recenter { background: #3b82f6; color: #eff6ff; }
     #modeBtn { background: #334155; color: #f8fafc; font-size: 13px; padding: 10px; }
     .sliderRow {
@@ -90,11 +91,11 @@
 <body>
   <div class="panel">
     <div id="info">Player ID: ...</div>
-    <div id="status">Connecting...</div>
+    <div id="status">Tap Start Sword to connect</div>
     <div id="telemetry">Mode: waiting | X: 0.50 | Y: 0.50 | Sent: 0</div>
     <div id="warning"></div>
     <div class="row">
-      <button id="start">Start Controller</button>
+      <button id="start">Start Sword</button>
       <button id="recenter">Re-center</button>
     </div>
     <div class="row">
@@ -123,6 +124,7 @@
   const statusEl = document.getElementById('status');
   const telemetryEl = document.getElementById('telemetry');
   const warningEl = document.getElementById('warning');
+  const startBtn = document.getElementById('start');
   const modeBtn = document.getElementById('modeBtn');
   const sensSlider = document.getElementById('sensSlider');
   const sensVal = document.getElementById('sensVal');
@@ -131,8 +133,25 @@
   let ws = null;
   let packetsSent = 0;
   let active = false;
+  let wantConnected = false;
+  let reconnectTimer = null;
+  let sensorsBound = false;
   let pointerMode = true; // true = 3D orientation VR/Torch, false = gyro velocity
   let halfFovDeg = Number(sensSlider.value); // smaller angle = higher sensitivity
+
+  function updateStartButtonUI() {
+    const isConnected = active && ws && ws.readyState === WebSocket.OPEN;
+    if (isConnected) {
+      startBtn.textContent = 'Stop Sword';
+      startBtn.classList.add('connected');
+    } else if (active && wantConnected) {
+      startBtn.textContent = 'Connecting...';
+      startBtn.classList.remove('connected');
+    } else {
+      startBtn.textContent = 'Start Sword';
+      startBtn.classList.remove('connected');
+    }
+  }
 
   // 3D orientation reference frame for VR/Torch mode
   let lastOrient = null;
@@ -151,20 +170,67 @@
   };
 
   function connectWS() {
+    if (!wantConnected) return;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      updateStartButtonUI();
+      return;
+    }
+
+    statusEl.textContent = 'Connecting to PC...';
+    updateStartButtonUI();
+
     ws = new WebSocket(`wss://${location.host}/ws`);
     ws.onopen = () => {
-      statusEl.textContent = active ? 'Controller Active — Point or Swing!' : 'Connected to PC';
+      if (!wantConnected) {
+        ws.close();
+        return;
+      }
+      statusEl.textContent = 'Sword Connected — Point or Swing!';
       ws.send(`hello,${playerId}`);
+      updateStartButtonUI();
     };
     ws.onclose = () => {
-      statusEl.textContent = 'Disconnected — retrying...';
-      setTimeout(connectWS, 1000);
+      ws = null;
+      updateStartButtonUI();
+      if (wantConnected) {
+        statusEl.textContent = 'Disconnected — retrying...';
+        reconnectTimer = setTimeout(connectWS, 1000);
+      } else {
+        statusEl.textContent = 'Sword Stopped — Tap Start Sword to connect';
+      }
     };
     ws.onerror = () => {
-      statusEl.textContent = 'WebSocket error — retrying...';
+      if (wantConnected) {
+        statusEl.textContent = 'WebSocket error — retrying...';
+      }
     };
   }
-  connectWS();
+
+  function disconnectWS() {
+    wantConnected = false;
+    active = false;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (ws) {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(`end,${playerId}`);
+          ws.send(`disconnect,${playerId}`);
+        } catch (_) {}
+      }
+      ws.close();
+      ws = null;
+    }
+    statusEl.textContent = 'Sword Stopped — Tap Start Sword to connect';
+    warningEl.textContent = '';
+    updateStartButtonUI();
+  }
 
   function sendMsg(msg) {
     if (ws && ws.readyState === 1) {
@@ -236,25 +302,12 @@
     showCursor(0.5, 0.5, pointerMode ? 'torch' : 'gyro');
   };
 
-  document.getElementById('start').onclick = async () => {
-    if (active) return;
-
-    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      const res = await DeviceMotionEvent.requestPermission();
-      if (res !== 'granted') {
-        statusEl.textContent = 'Motion permission denied';
-        return;
-      }
-    }
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      try { await DeviceOrientationEvent.requestPermission(); } catch (_) {}
-    }
-
-    active = true;
-    statusEl.textContent = 'Controller Active — Point or Swing!';
-    warningEl.textContent = '';
+  function bindSensorsOnce() {
+    if (sensorsBound) return;
+    sensorsBound = true;
 
     window.addEventListener('deviceorientation', (e) => {
+      if (!active) return;
       if (e.beta == null || e.gamma == null) return;
       orientEvents++;
       lastOrient = { alpha: e.alpha || 0, beta: e.beta, gamma: e.gamma };
@@ -283,22 +336,49 @@
     });
 
     window.addEventListener('devicemotion', (e) => {
-      if (pointerMode) return;
+      if (!active || pointerMode) return;
       const rr = e.rotationRate;
       if (!rr || (rr.alpha == null && rr.beta == null && rr.gamma == null)) return;
 
       const alpha = rr.alpha || 0;
       const beta = rr.beta || 0;
       const gamma = rr.gamma || 0;
-      // Combine alpha + gamma so yaw works regardless of slight wrist roll
       const yaw = alpha + gamma * 0.7;
       const pitch = beta;
       sendMsg(`gyro,${playerId},${yaw.toFixed(2)},${pitch.toFixed(2)}`);
       telemetryEl.textContent = `Mode: gyro | Yaw: ${yaw.toFixed(1)} | Pitch: ${pitch.toFixed(1)} | Sent: ${packetsSent}`;
     });
+  }
+
+  startBtn.onclick = async () => {
+    if (active || wantConnected) {
+      disconnectWS();
+      return;
+    }
+
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      const res = await DeviceMotionEvent.requestPermission();
+      if (res !== 'granted') {
+        statusEl.textContent = 'Motion permission denied';
+        return;
+      }
+    }
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      try { await DeviceOrientationEvent.requestPermission(); } catch (_) {}
+    }
+
+    orientEvents = 0;
+    refFrame = null;
+    active = true;
+    wantConnected = true;
+    warningEl.textContent = '';
+
+    bindSensorsOnce();
+    connectWS();
+    updateStartButtonUI();
 
     setTimeout(() => {
-      if (orientEvents === 0 && packetsSent <= 1) {
+      if (active && orientEvents === 0 && packetsSent <= 1) {
         warningEl.textContent = 'No sensor data received! In Brave: tap the Lion (Shields) icon and turn Shields OFF for this site, or allow Motion Sensors in Site Settings.';
       }
     }, 2500);

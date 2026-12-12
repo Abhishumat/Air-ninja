@@ -12,6 +12,18 @@ public class DojoAtmosphere : MonoBehaviour
     [Header("Background Normal Sync")]
     [SerializeField] private Renderer backgroundRenderer;
 
+    [Header("Scene Atmosphere Options")]
+    [SerializeField] private bool enableWallSplatters = true;
+    [SerializeField] private bool enableVignetteQuad = true;
+    [SerializeField] private Color dustTint = new Color(1f, 0.85f, 0.52f, 0.22f);
+
+    public void ConfigureForNightSky()
+    {
+        enableWallSplatters = false;
+        enableVignetteQuad = false;
+        dustTint = new Color(0.72f, 0.88f, 1.0f, 0.28f);
+    }
+
     private static readonly int WoodNormalMapId = Shader.PropertyToID("_WoodNormalMap");
     private static readonly int WoodNormalSTId = Shader.PropertyToID("_WoodNormalMap_ST");
     private static readonly int WoodBumpScaleId = Shader.PropertyToID("_WoodBumpScale");
@@ -33,6 +45,22 @@ public class DojoAtmosphere : MonoBehaviour
         SyncWoodNormalsToSplatterShader();
         SetupVignetteOverlay();
         SetupDustMotes();
+        EnsureCameraPainterlyPostProcess();
+    }
+
+    private static void EnsureCameraPainterlyPostProcess()
+    {
+        Camera cam = Camera.main;
+        if (cam == null) return;
+        PainterlyPostProcess fx = cam.GetComponent<PainterlyPostProcess>();
+        if (fx == null)
+        {
+            fx = cam.gameObject.AddComponent<PainterlyPostProcess>();
+            bool isAirNinja = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name
+                .IndexOf("AirNinja", System.StringComparison.OrdinalIgnoreCase) >= 0;
+            if (isAirNinja) fx.ApplyNightSkyPreset();
+            else fx.ApplyDojoPreset();
+        }
     }
 
     private void LateUpdate()
@@ -106,7 +134,7 @@ public class DojoAtmosphere : MonoBehaviour
 
     public void SpawnSplatter(Vector3 worldPos, Color juiceColor, float scale, Vector3 sliceDirection = default)
     {
-        if (splatterMaterial == null) return;
+        if (!enableWallSplatters || splatterMaterial == null) return;
 
         Vector2 dir2D = new Vector2(sliceDirection.x, sliceDirection.y);
         float sliceAngle = dir2D.sqrMagnitude > 0.001f
@@ -169,7 +197,7 @@ public class DojoAtmosphere : MonoBehaviour
 
     private void SetupVignetteOverlay()
     {
-        if (vignetteMaterial == null) return;
+        if (!enableVignetteQuad || vignetteMaterial == null) return;
 
         var vig = new GameObject("DojoVignette");
         vig.transform.SetParent(transform, false);
@@ -198,7 +226,7 @@ public class DojoAtmosphere : MonoBehaviour
         main.startLifetime = new ParticleSystem.MinMaxCurve(6f, 10f);
         main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.45f);
         main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.22f);
-        main.startColor = new Color(1f, 0.85f, 0.52f, 0.22f);
+        main.startColor = dustTint;
         main.maxParticles = 40;
 
         var emission = ps.emission;
@@ -215,8 +243,9 @@ public class DojoAtmosphere : MonoBehaviour
         var colLife = ps.colorOverLifetime;
         colLife.enabled = true;
         var grad = new Gradient();
+        Color rgb = new Color(dustTint.r, dustTint.g, dustTint.b, 1f);
         grad.SetKeys(
-            new[] { new GradientColorKey(new Color(1f, 0.86f, 0.55f), 0f), new GradientColorKey(new Color(1f, 0.86f, 0.55f), 1f) },
+            new[] { new GradientColorKey(rgb, 0f), new GradientColorKey(rgb, 1f) },
             new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.28f, 0.35f), new GradientAlphaKey(0f, 1f) }
         );
         colLife.color = grad;

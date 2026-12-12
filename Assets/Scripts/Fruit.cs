@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class Fruit : MonoBehaviour
@@ -12,11 +14,37 @@ public class Fruit : MonoBehaviour
     [SerializeField] private Material dropletMaterial;
     [SerializeField] private Material stemMaterial;
     [SerializeField] private Material leafMaterial;
+    [SerializeField] private Material watermelonStripeMaterial;
+    [SerializeField] private Material insideMaterialOverride;
+
+    public static readonly List<Fruit> ActiveFruits = new List<Fruit>();
 
     private Color? customJuiceColor;
     private bool configuredCustom;
     private bool hasEnteredPlayfield;
     private bool wasSliced;
+    private bool supportsDynamicCut;
+    private bool hasCuttableLeaf;
+    private Vector3 leafLocalCenter;
+    private float leafLocalRadius;
+    private float lastGrazeTime = -10f;
+    private float cachedTriggerRadius = 1.05f;
+    private PhysicsMaterial bouncyMaterialCache;
+    private Material cachedInsideMaterial;
+    private Camera cachedMainCamera;
+    private readonly List<Mesh> runtimeGeneratedMeshes = new List<Mesh>();
+
+    public bool WasSliced => wasSliced;
+
+    private static Shader cachedFlashShader;
+    private static Mesh cachedQuadMesh;
+
+    private enum SliceOutcome
+    {
+        Sliced,
+        LeafCritical,
+        Grazed
+    }
 
     private Rigidbody fruitRigidbody;
     private Collider fruitCollider;
@@ -29,6 +57,7 @@ public class Fruit : MonoBehaviour
         fruitRigidbody = GetComponent<Rigidbody>();
         fruitCollider = GetComponent<Collider>();
         juiceEffect = GetComponentInChildren<ParticleSystem>();
+        cachedMainCamera = Camera.main;
 
         if (customDefinition != null && !configuredCustom)
         {
@@ -38,37 +67,40 @@ public class Fruit : MonoBehaviour
         {
             if (autoDetectKind)
             {
-                fruitKind = DetectKindFromName(gameObject.name);
+                fruitKind = FruitCatalog.DetectKindFromName(gameObject.name);
             }
 
             ApplyEnhancedVisuals();
         }
+
+        EnsurePhysicsCollisionSetup();
     }
 
-    private static FruitKind DetectKindFromName(string objName)
+    private void OnEnable()
     {
-        string lower = objName.ToLowerInvariant();
-        if (lower.Contains("apple")) return FruitKind.Apple;
-        if (lower.Contains("orange")) return FruitKind.Orange;
-        if (lower.Contains("lemon")) return FruitKind.Lemon;
-        if (lower.Contains("kiwi")) return FruitKind.Kiwi;
-        return FruitKind.Watermelon;
+        if (!ActiveFruits.Contains(this)) ActiveFruits.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        ActiveFruits.Remove(this);
+    }
+
+    public Vector2 GetWorldCenter2D()
+    {
+        Vector3 p = transform.position;
+        return new Vector2(p.x, p.y);
+    }
+
+    public float GetTriggerHitRadius()
+    {
+        return cachedTriggerRadius;
     }
 
     private Color GetJuiceColor()
     {
         if (customJuiceColor.HasValue) return customJuiceColor.Value;
-
-        switch (fruitKind)
-        {
-            case FruitKind.Apple: return new Color(0.92f, 0.24f, 0.18f, 1f);
-            case FruitKind.Orange: return new Color(1.00f, 0.50f, 0.05f, 1f);
-            case FruitKind.Lemon: return new Color(0.98f, 0.88f, 0.14f, 1f);
-            case FruitKind.Kiwi: return new Color(0.45f, 0.82f, 0.14f, 1f);
-            case FruitKind.Watermelon:
-            default:
-                return new Color(0.95f, 0.16f, 0.22f, 1f);
-        }
+        return FruitCatalog.GetSpec(fruitKind).juiceColor;
     }
 
     public void ConfigureCustomFruit(FruitDefinition def)
@@ -83,7 +115,10 @@ public class Fruit : MonoBehaviour
         transform.localScale = Vector3.one;
 
         Mesh wholeMesh = MeshSlicer.ExtractNormalizedMesh(def.modelPrefab, 1.95f * def.scale, out Material[] baseMats);
+        StylizedMeshUtility.BakeSmoothOutlineNormals(wholeMesh);
+        runtimeGeneratedMeshes.Add(wholeMesh);
         Material[] stylizedMats = BuildStylizedMaterialArray(baseMats, def.materialOverrides);
+        CacheLeafMetadata(wholeMesh, stylizedMats);
 
         Material capMat = def.insideCapMaterial;
         if (capMat == null)
@@ -92,7 +127,15 @@ public class Fruit : MonoBehaviour
             capMat = new Material(stylized != null ? stylized : Shader.Find("Standard"));
             capMat.color = Color.Lerp(def.juiceColor, Color.white, 0.35f);
         }
+        cachedInsideMaterial = capMat;
+        supportsDynamicCut = true;
 
+        if (whole != null)
+        {
+            ApplyMeshAndMaterials(whole, wholeMesh, stylizedMats);
+        }
+
+        // Pre-populate fallback sliced halves along definition plane for previewing in EditMode
         Material[] halfMats = new Material[stylizedMats.Length + 1];
         for (int i = 0; i < stylizedMats.Length; i++) halfMats[i] = stylizedMats[i];
         halfMats[stylizedMats.Length] = capMat;
@@ -101,6 +144,10 @@ public class Fruit : MonoBehaviour
             ? def.slicePlaneNormal.normalized
             : Vector3.up;
         MeshSlicer.Slice(wholeMesh, planeNormal, Vector3.zero, out Mesh topMesh, out Mesh bottomMesh);
+        StylizedMeshUtility.BakeSmoothOutlineNormals(topMesh);
+        StylizedMeshUtility.BakeSmoothOutlineNormals(bottomMesh);
+        runtimeGeneratedMeshes.Add(topMesh);
+        runtimeGeneratedMeshes.Add(bottomMesh);
 
         if (whole != null)
         {
@@ -181,9 +228,15 @@ public class Fruit : MonoBehaviour
         return result;
     }
 
-    private void ApplyEnhancedVisuals()
+    [ContextMenu("Apply Stylized Visuals")]
+    public void ApplyEnhancedVisuals()
     {
-        if (TryApplyKenneyModels())
+        if (autoDetectKind)
+        {
+            fruitKind = FruitCatalog.DetectKindFromName(gameObject.name);
+        }
+
+        if (TryApplyStylizedModels())
         {
             UpgradeJuiceParticles();
             return;
@@ -191,7 +244,6 @@ public class Fruit : MonoBehaviour
 
         FruitMeshFactory.FruitMeshSet meshes = FruitMeshFactory.GetMeshes(fruitKind);
 
-        // Replace UV-less whole mesh
         if (whole != null)
         {
             MeshFilter[] wholeFilters = whole.GetComponentsInChildren<MeshFilter>(true);
@@ -207,11 +259,8 @@ public class Fruit : MonoBehaviour
                     if (mr != null) mr.enabled = false;
                 }
             }
-
-            AddStemAndLeafDetails(whole.transform, true);
         }
 
-        // Replace UV-less sliced half meshes and align their cut plane to Y=0
         if (sliced != null)
         {
             Rigidbody[] halves = sliced.GetComponentsInChildren<Rigidbody>(true);
@@ -242,164 +291,247 @@ public class Fruit : MonoBehaviour
                     box.size = new Vector3(1.4f, 0.85f, 1.4f);
                     box.center = new Vector3(0f, isTop ? 0.42f : -0.42f, 0f);
                 }
-
-                if (isTop)
-                {
-                    AddStemAndLeafDetails(halfT, false);
-                }
             }
         }
 
         UpgradeJuiceParticles();
     }
 
-    private bool TryApplyKenneyModels()
+    private bool TryApplyStylizedModels()
     {
-        string wholeName;
-        string halfName;
-        Quaternion firstHalfRot = Quaternion.identity;
-        Quaternion secondHalfRot = Quaternion.Euler(0f, 0f, 180f);
+        string prefix = FruitCatalog.GetSpec(fruitKind).resourcePrefix;
+        if (string.IsNullOrEmpty(prefix)) return false;
 
-        switch (fruitKind)
-        {
-            case FruitKind.Apple:
-                wholeName = "KenneyFruits/apple";
-                halfName = "KenneyFruits/appleHalf";
-                firstHalfRot = Quaternion.Euler(0f, 0f, 180f);
-                secondHalfRot = Quaternion.identity;
-                break;
-            case FruitKind.Lemon:
-                wholeName = "KenneyFruits/lemon";
-                halfName = "KenneyFruits/lemonHalf";
-                break;
-            case FruitKind.Orange:
-                wholeName = "KenneyFruits/orange";
-                halfName = "KenneyFruits/orangeHalf";
-                break;
-            case FruitKind.Watermelon:
-                wholeName = "KenneyFruits/watermelon";
-                halfName = "KenneyFruits/watermelonHalf";
-                break;
-            default:
-                return false;
-        }
-
-        GameObject wholePrefab = Resources.Load<GameObject>(wholeName);
-        GameObject halfPrefab = Resources.Load<GameObject>(halfName);
-        if (wholePrefab == null || halfPrefab == null)
+        GameObject wholePrefab = Resources.Load<GameObject>($"StylizedFruits/{prefix}_Whole");
+        if (wholePrefab == null)
         {
             return false;
         }
 
+        Material outsideMat = ExtractSlotMaterial(whole, 0) ?? ExtractFirstHalfMaterial(sliced, 0);
+        Material insideMat = insideMaterialOverride != null
+            ? insideMaterialOverride
+            : (ExtractFirstHalfMaterial(sliced, 1) ?? outsideMat);
+        Material stripeMat = ResolveWatermelonStripeMaterial(outsideMat);
+
+        cachedInsideMaterial = insideMat;
+        supportsDynamicCut = true;
+
         if (whole != null)
         {
-            DisableExistingRenderers(whole);
-            GameObject vis = Instantiate(wholePrefab, whole.transform, false);
-            vis.name = "KenneyWhole";
-            StripCollidersAndStylize(vis);
-        }
-
-        if (sliced != null)
-        {
-            Rigidbody[] halves = sliced.GetComponentsInChildren<Rigidbody>(true);
-            for (int h = 0; h < halves.Length && h < 2; h++)
-            {
-                bool isTop = (h == 0);
-                Transform halfT = halves[h].transform;
-                halfT.localRotation = Quaternion.identity;
-                DisableExistingRenderers(halves[h].gameObject);
-
-                GameObject vis = Instantiate(halfPrefab, halfT, false);
-                vis.name = "KenneyHalf_" + h;
-                vis.transform.localRotation = isTop ? firstHalfRot : secondHalfRot;
-                StripCollidersAndStylize(vis);
-
-                BoxCollider box = halves[h].GetComponent<BoxCollider>();
-                if (box != null)
-                {
-                    box.size = new Vector3(1.1f, 0.72f, 1.1f);
-                    box.center = new Vector3(0f, isTop ? 0.45f : -0.45f, 0f);
-                }
-            }
+            AssignStylizedModel(whole, wholePrefab, outsideMat, insideMat, stripeMat);
         }
 
         return true;
     }
 
-    private static void DisableExistingRenderers(GameObject root)
+    private static Material ExtractSlotMaterial(GameObject root, int slot)
     {
-        MeshRenderer[] renderers = root.GetComponentsInChildren<MeshRenderer>(true);
-        for (int i = 0; i < renderers.Length; i++)
-        {
-            renderers[i].enabled = false;
-        }
+        if (root == null) return null;
+        MeshRenderer mr = root.GetComponentInChildren<MeshRenderer>(true);
+        if (mr == null || mr.sharedMaterials == null || slot >= mr.sharedMaterials.Length) return null;
+        return mr.sharedMaterials[slot];
     }
 
-    private static void StripCollidersAndStylize(GameObject visualRoot)
+    private static Material ExtractFirstHalfMaterial(GameObject slicedRoot, int slot)
     {
-        Collider[] cols = visualRoot.GetComponentsInChildren<Collider>(true);
-        for (int i = 0; i < cols.Length; i++)
-        {
-            Destroy(cols[i]);
-        }
+        if (slicedRoot == null) return null;
+        Rigidbody[] halves = slicedRoot.GetComponentsInChildren<Rigidbody>(true);
+        if (halves.Length == 0) return null;
+        return ExtractSlotMaterial(halves[0].gameObject, slot);
+    }
 
-        Shader stylized = Shader.Find("FruitNinja/StylizedFruit");
-        if (stylized == null) return;
+    private Material ResolveWatermelonStripeMaterial(Material outsideMat)
+    {
+        if (watermelonStripeMaterial != null) return watermelonStripeMaterial;
+        if (fruitKind != FruitKind.Watermelon || outsideMat == null) return outsideMat;
 
-        MeshRenderer[] renderers = visualRoot.GetComponentsInChildren<MeshRenderer>(true);
-        for (int r = 0; r < renderers.Length; r++)
+        Material mat = new Material(outsideMat);
+        mat.name = "Watermelon_Stripe_Runtime";
+        mat.color = new Color(1.55f, 1.85f, 1.15f, 1f);
+        if (mat.HasProperty("_ShadowColor"))
+            mat.SetColor("_ShadowColor", new Color(0.36f, 0.60f, 0.34f, 1f));
+        return mat;
+    }
+
+    private void AssignStylizedModel(GameObject targetRoot, GameObject modelPrefab, Material outsideMat, Material insideMat, Material stripeMat)
+    {
+        MeshFilter srcFilter = modelPrefab.GetComponentInChildren<MeshFilter>(true);
+        if (srcFilter == null || srcFilter.sharedMesh == null) return;
+
+        Mesh mesh = srcFilter.sharedMesh;
+        StylizedMeshUtility.BakeSmoothOutlineNormals(mesh);
+
+        MeshRenderer srcRenderer = srcFilter.GetComponent<MeshRenderer>();
+        Material[] srcMats = srcRenderer != null ? srcRenderer.sharedMaterials : new Material[0];
+        Material[] mapped = new Material[Mathf.Max(1, mesh.subMeshCount)];
+
+        for (int i = 0; i < mapped.Length; i++)
         {
-            Material[] mats = renderers[r].sharedMaterials;
-            Material[] upgraded = new Material[mats.Length];
-            for (int m = 0; m < mats.Length; m++)
+            string slotName = (i < srcMats.Length && srcMats[i] != null) ? srcMats[i].name : string.Empty;
+            if (slotName.IndexOf("Stripe", System.StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                if (mats[m] == null) continue;
-                Material mat = new Material(stylized);
-                mat.color = mats[m].color;
-                mat.SetColor("_ShadowColor", new Color(0.46f, 0.38f, 0.54f, 1f));
-                mat.SetFloat("_ShadowThreshold", 0.08f);
-                mat.SetFloat("_ShadowFeather", 0.045f);
-                mat.SetFloat("_SpecStrength", 0.30f);
-                mat.SetFloat("_SpecSize", 48f);
-                mat.SetColor("_RimColor", new Color(1f, 0.94f, 0.80f, 1f));
-                mat.SetFloat("_RimThreshold", 0.68f);
-                mat.SetFloat("_RimStrength", 0.26f);
-                mat.SetColor("_OutlineColor", new Color(0.11f, 0.06f, 0.05f, 1f));
-                mat.SetFloat("_OutlineWidth", 0.022f);
-                upgraded[m] = mat;
+                mapped[i] = stripeMat != null ? stripeMat : outsideMat;
             }
-            renderers[r].sharedMaterials = upgraded;
+            else if (slotName.IndexOf("Inside", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                mapped[i] = insideMat != null ? insideMat : outsideMat;
+            }
+            else if (slotName.IndexOf("Leaf", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                mapped[i] = leafMaterial != null ? leafMaterial : outsideMat;
+            }
+            else if (slotName.IndexOf("Stem", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                mapped[i] = stemMaterial != null ? stemMaterial : outsideMat;
+            }
+            else
+            {
+                mapped[i] = outsideMat;
+            }
         }
+
+        CacheLeafMetadata(mesh, srcMats);
+        ApplyMeshAndMaterials(targetRoot, mesh, mapped);
     }
 
-    private void AddStemAndLeafDetails(Transform parent, bool isWhole)
+    private void CacheLeafMetadata(Mesh mesh, Material[] sourceMaterials)
     {
-        if (fruitKind != FruitKind.Apple && fruitKind != FruitKind.Orange) return;
-        if (stemMaterial == null) return;
+        hasCuttableLeaf = false;
+        leafLocalCenter = Vector3.zero;
+        leafLocalRadius = 0.25f;
+        if (mesh == null || sourceMaterials == null) return;
 
-        float topY = (fruitKind == FruitKind.Apple) ? 0.76f : 0.86f;
-
-        GameObject stem = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        stem.name = "Stem";
-        Destroy(stem.GetComponent<Collider>());
-        stem.transform.SetParent(parent, false);
-        stem.transform.localPosition = new Vector3(0f, topY + 0.14f, 0f);
-        stem.transform.localRotation = Quaternion.Euler(0f, 0f, -10f);
-        stem.transform.localScale = new Vector3(0.08f, 0.18f, 0.08f);
-        stem.GetComponent<MeshRenderer>().sharedMaterial = stemMaterial;
-
-        if (leafMaterial != null)
+        int leafSubmesh = -1;
+        for (int i = 0; i < sourceMaterials.Length && i < mesh.subMeshCount; i++)
         {
-            GameObject leaf = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            leaf.name = "Leaf";
-            Destroy(leaf.GetComponent<Collider>());
-            leaf.transform.SetParent(parent, false);
-            leaf.transform.localPosition = new Vector3(0.18f, topY + 0.22f, 0f);
-            leaf.transform.localRotation = Quaternion.Euler(15f, 0f, -32f);
-            leaf.transform.localScale = isWhole
-                ? new Vector3(0.32f, 0.06f, 0.15f)
-                : new Vector3(0.28f, 0.06f, 0.14f);
-            leaf.GetComponent<MeshRenderer>().sharedMaterial = leafMaterial;
+            if (sourceMaterials[i] != null &&
+                sourceMaterials[i].name.IndexOf("Leaf", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                leafSubmesh = i;
+                break;
+            }
+        }
+
+        if (leafSubmesh < 0) return;
+
+        int[] leafTris = mesh.GetTriangles(leafSubmesh);
+        if (leafTris == null || leafTris.Length == 0) return;
+
+        Vector3[] verts = mesh.vertices;
+        Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+        Vector3 sum = Vector3.zero;
+        int count = 0;
+
+        var visited = new HashSet<int>();
+        for (int i = 0; i < leafTris.Length; i++)
+        {
+            int idx = leafTris[i];
+            if (!visited.Add(idx) || idx < 0 || idx >= verts.Length) continue;
+            Vector3 v = verts[idx];
+            min = Vector3.Min(min, v);
+            max = Vector3.Max(max, v);
+            sum += v;
+            count++;
+        }
+
+        if (count == 0) return;
+        hasCuttableLeaf = true;
+        leafLocalCenter = sum / count;
+        leafLocalRadius = Mathf.Max(0.22f, (max - min).magnitude * 0.5f);
+    }
+
+    private void EnsurePhysicsCollisionSetup()
+    {
+        if (bouncyMaterialCache == null && sliced != null)
+        {
+            Collider[] halfCols = sliced.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < halfCols.Length; i++)
+            {
+                if (halfCols[i].sharedMaterial != null)
+                {
+                    bouncyMaterialCache = halfCols[i].sharedMaterial;
+                    break;
+                }
+            }
+        }
+
+        if (bouncyMaterialCache == null)
+        {
+            bouncyMaterialCache = new PhysicsMaterial("FruitBouncyFallback")
+            {
+                bounciness = 0.55f,
+                dynamicFriction = 0.15f,
+                staticFriction = 0.15f,
+                bounceCombine = PhysicsMaterialCombine.Maximum
+            };
+        }
+
+        if (fruitRigidbody != null)
+        {
+            fruitRigidbody.collisionDetectionMode = CollisionDetectionMode.Continuous;
+            fruitRigidbody.constraints |= RigidbodyConstraints.FreezePositionZ;
+        }
+
+        if (fruitCollider != null)
+        {
+            fruitCollider.isTrigger = true;
+            SphereCollider triggerSphere = fruitCollider as SphereCollider;
+            if (triggerSphere != null)
+            {
+                if (whole != null)
+                {
+                    MeshFilter wf = whole.GetComponentInChildren<MeshFilter>(true);
+                    if (wf != null && wf.sharedMesh != null)
+                    {
+                        float maxBoundRadius = wf.sharedMesh.bounds.extents.magnitude;
+                        triggerSphere.radius = Mathf.Max(triggerSphere.radius, Mathf.Clamp(maxBoundRadius * 0.85f, 1.02f, 1.35f));
+                    }
+                }
+                cachedTriggerRadius = triggerSphere.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y);
+            }
+        }
+
+        if (whole != null)
+        {
+            SphereCollider wholeSolid = whole.GetComponent<SphereCollider>();
+            if (wholeSolid == null)
+            {
+                wholeSolid = whole.AddComponent<SphereCollider>();
+            }
+            wholeSolid.isTrigger = false;
+            wholeSolid.sharedMaterial = bouncyMaterialCache;
+
+            MeshFilter wf = whole.GetComponentInChildren<MeshFilter>(true);
+            if (wf != null && wf.sharedMesh != null)
+            {
+                Bounds b = wf.sharedMesh.bounds;
+                wholeSolid.center = b.center;
+                float maxExt = Mathf.Max(b.extents.x, b.extents.y, b.extents.z);
+                wholeSolid.radius = Mathf.Clamp(maxExt * 0.78f, 0.34f, 0.86f);
+            }
+            else
+            {
+                wholeSolid.center = Vector3.zero;
+                wholeSolid.radius = 0.78f;
+            }
+        }
+
+        if (sliced != null)
+        {
+            Rigidbody[] halves = sliced.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < halves.Length; i++)
+            {
+                halves[i].collisionDetectionMode = CollisionDetectionMode.Continuous;
+                halves[i].constraints |= RigidbodyConstraints.FreezePositionZ;
+                BoxCollider box = halves[i].GetComponent<BoxCollider>();
+                if (box != null)
+                {
+                    box.isTrigger = false;
+                    box.sharedMaterial = bouncyMaterialCache;
+                }
+            }
         }
     }
 
@@ -441,6 +573,19 @@ public class Fruit : MonoBehaviour
     {
         if (wasSliced) return;
 
+        if (cachedMainCamera == null) cachedMainCamera = Camera.main;
+        Vector3 vp = cachedMainCamera != null
+            ? cachedMainCamera.WorldToViewportPoint(transform.position)
+            : new Vector3(0.5f, 0.5f, 10f);
+
+        // Exiting off the left or right sides should never cost a life or points
+        if (vp.x < -0.08f || vp.x > 1.08f || Mathf.Abs(transform.position.x) > 36f)
+        {
+            wasSliced = true;
+            Destroy(gameObject);
+            return;
+        }
+
         if (!hasEnteredPlayfield && transform.position.y > -8f)
         {
             hasEnteredPlayfield = true;
@@ -448,55 +593,503 @@ public class Fruit : MonoBehaviour
         else if (hasEnteredPlayfield && transform.position.y < -14f)
         {
             wasSliced = true;
-            GameManager.Instance?.NotifyMissedFruit();
+            if (vp.x >= -0.02f && vp.x <= 1.02f)
+            {
+                GameManager.Instance?.NotifyMissedFruit();
+            }
             Destroy(gameObject);
         }
     }
 
-    private void Slice(Vector3 direction, Vector3 position, float force, string playerId = "local")
+    public void SliceFromBlade(Vector3 direction, Vector3 position, float force, string playerId, Blade slicingBlade)
+    {
+        Slice(direction, position, force, playerId, slicingBlade);
+    }
+
+    private void OnDestroy()
+    {
+        for (int i = 0; i < runtimeGeneratedMeshes.Count; i++)
+        {
+            if (runtimeGeneratedMeshes[i] != null)
+            {
+                if (Application.isPlaying) Destroy(runtimeGeneratedMeshes[i]);
+                else DestroyImmediate(runtimeGeneratedMeshes[i]);
+            }
+        }
+        runtimeGeneratedMeshes.Clear();
+    }
+
+    private void Slice(Vector3 direction, Vector3 position, float force, string playerId = "local", Blade slicingBlade = null)
     {
         if (wasSliced) return;
+
+        Vector3 cutDir = new Vector3(direction.x, direction.y, 0f);
+        if (cutDir.sqrMagnitude < 1e-5f) cutDir = Vector3.right;
+        cutDir.Normalize();
+
+        SliceOutcome outcome = SliceOutcome.Sliced;
+        Vector3 worldNormal = new Vector3(-cutDir.y, cutDir.x, 0f).normalized;
+        float topFraction = 0.5f;
+        Vector3 leafWorldCenter = transform.position + Vector3.up * 0.6f;
+
+        if (supportsDynamicCut)
+        {
+            bool cutOk = PerformDynamicCut(
+                cutDir, position, true,
+                out outcome, out worldNormal, out topFraction, out leafWorldCenter
+            );
+
+            if (!cutOk)
+            {
+                if (outcome == SliceOutcome.Grazed)
+                {
+                    if (Time.time - lastGrazeTime < 0.18f) return;
+                    lastGrazeTime = Time.time;
+
+                    if (fruitRigidbody != null)
+                    {
+                        float nudgeSide = Vector2.Dot(
+                            new Vector2(transform.position.x - position.x, transform.position.y - position.y),
+                            new Vector2(worldNormal.x, worldNormal.y)
+                        ) >= 0f ? 1f : -1f;
+                        fruitRigidbody.AddForce(worldNormal * (nudgeSide * 1.6f) + cutDir * 0.7f, ForceMode.Impulse);
+                    }
+                    SpawnGrazeSpark(position, cutDir);
+                }
+                return;
+            }
+        }
+        else
+        {
+            float angle = Mathf.Atan2(cutDir.y, cutDir.x) * Mathf.Rad2Deg;
+            sliced.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+            worldNormal = sliced.transform.up;
+        }
+
         wasSliced = true;
-        GameManager.Instance.IncreaseScore(points, playerId);
+        slicingBlade?.RegisterSuccessfulSlice(transform.position);
+
+        bool isLeafCritical = (outcome == SliceOutcome.LeafCritical);
+        int awardedPoints = points + (isLeafCritical ? 3 : 0);
+        GameManager.Instance?.IncreaseScore(awardedPoints, playerId);
+
+        if (isLeafCritical)
+        {
+            DojoMenuUI.Instance?.ShowFloatingPopup(
+                leafWorldCenter + Vector3.up * 0.25f,
+                "LEAF +3",
+                new Color(0.45f, 1f, 0.56f, 1f),
+                26f,
+                0.68f,
+                46f
+            );
+        }
 
         // Disable the whole fruit
-        fruitCollider.enabled = false;
+        if (fruitCollider != null) fruitCollider.enabled = false;
         whole.SetActive(false);
 
         // Enable the sliced fruit
         sliced.SetActive(true);
-        juiceEffect.Play();
+
+        if (juiceEffect != null)
+        {
+            var emission = juiceEffect.emission;
+            if (emission.burstCount > 0)
+            {
+                ParticleSystem.Burst burst = emission.GetBurst(0);
+                burst.count = isLeafCritical ? new ParticleSystem.MinMaxCurve(34, 42) : new ParticleSystem.MinMaxCurve(26, 34);
+                emission.SetBurst(0, burst);
+            }
+
+            if (isLeafCritical)
+            {
+                var main = juiceEffect.main;
+                main.startColor = new ParticleSystem.MinMaxGradient(
+                    new Color(0.40f, 0.92f, 0.24f, 1f),
+                    new Color(1f, 0.92f, 0.38f, 1f)
+                );
+                main.startSpeed = new ParticleSystem.MinMaxCurve(6.0f, 13.5f);
+            }
+            juiceEffect.Play();
+        }
+
+        Color slashColor = isLeafCritical
+            ? new Color(0.55f, 1f, 0.45f, 1f)
+            : Color.Lerp(GetJuiceColor(), Color.white, 0.65f);
+        SpawnSlashFlash(transform.position, cutDir, slashColor, isLeafCritical ? 1.25f : 1.0f);
 
         if (DojoAtmosphere.Instance != null)
         {
-            DojoAtmosphere.Instance.SpawnSplatter(transform.position, GetJuiceColor(), transform.localScale.x * 4.2f, direction);
+            float splatScale = transform.localScale.x * (isLeafCritical ? 4.9f : 4.2f);
+            DojoAtmosphere.Instance.SpawnSplatter(transform.position, GetJuiceColor(), splatScale, cutDir);
         }
-
-        // Rotate based on the slice angle
-        float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
-        sliced.transform.rotation = Quaternion.Euler(0f, 0f, angle);
 
         Rigidbody[] slices = sliced.GetComponentsInChildren<Rigidbody>();
 
-        // Add a force to each slice based on the blade direction + subtle separation & tumble
+        // Immediate visible separation gap along cut normal so the contrasting interior is instantly clear
+        for (int i = 0; i < slices.Length && i < 2; i++)
+        {
+            float sign = (i == 0) ? 1f : -1f;
+            slices[i].transform.position += worldNormal * (sign * 0.16f);
+        }
+
+        if (slices.Length >= 2)
+        {
+            Collider c0 = slices[0].GetComponent<Collider>();
+            Collider c1 = slices[1].GetComponent<Collider>();
+            if (c0 != null && c1 != null)
+            {
+                StartCoroutine(RestoreSiblingHalfCollision(c0, c1));
+            }
+        }
+
+        // Propel halves directly away from the cut plane; smaller off-center piece pops faster
         for (int i = 0; i < slices.Length; i++)
         {
             Rigidbody slice = slices[i];
-            slice.linearVelocity = fruitRigidbody.linearVelocity;
-            Vector3 splitDir = (i == 0 ? sliced.transform.up : -sliced.transform.up) * 1.45f;
-            slice.AddForce((direction * (force * 0.45f)) + splitDir, ForceMode.Impulse);
+            if (fruitRigidbody != null)
+            {
+                slice.linearVelocity = fruitRigidbody.linearVelocity;
+            }
 
             float sign = (i == 0) ? 1f : -1f;
-            slice.AddTorque(new Vector3(sign * 3.2f, Random.Range(-2.5f, 2.5f), sign * -2.2f), ForceMode.Impulse);
+            float pieceShare = (i == 0) ? topFraction : (1f - topFraction);
+            float splitStrength = Mathf.Lerp(2.75f, 1.35f, pieceShare);
+
+            Vector3 splitImpulse = worldNormal * (sign * splitStrength);
+            Vector3 carryImpulse = cutDir * (force * 0.42f);
+            slice.AddForce(carryImpulse + splitImpulse, ForceMode.Impulse);
+
+            // Peel halves outward around the blade cut line
+            Vector3 peelTorque = cutDir * (sign * Mathf.Lerp(4.4f, 2.3f, pieceShare))
+                               + Vector3.forward * (sign * -1.4f);
+            slice.AddTorque(peelTorque, ForceMode.Impulse);
         }
+    }
+
+    private IEnumerator RestoreSiblingHalfCollision(Collider col0, Collider col1)
+    {
+        Physics.IgnoreCollision(col0, col1, true);
+        yield return new WaitForSeconds(0.15f);
+        if (col0 != null && col1 != null)
+        {
+            Physics.IgnoreCollision(col0, col1, false);
+        }
+    }
+
+    /// <summary>
+    /// Slices the fruit dynamically in EditMode/batchmode tests without requiring Rigidbodies or GameManager.
+    /// </summary>
+    public bool SliceDynamicForPreview(Vector3 worldCutDir, float normalizedOffset)
+    {
+        Vector3 cutDir = new Vector3(worldCutDir.x, worldCutDir.y, 0f);
+        if (cutDir.sqrMagnitude < 1e-5f) cutDir = Vector3.right;
+        cutDir.Normalize();
+
+        Vector3 worldNormal = new Vector3(-cutDir.y, cutDir.x, 0f).normalized;
+        float radius = GetWholeProjectedRadius(worldNormal);
+        Vector3 worldPos = whole.transform.position + worldNormal * (Mathf.Clamp(normalizedOffset, -0.52f, 0.52f) * radius);
+
+        bool ok = PerformDynamicCut(cutDir, worldPos, false, out _, out worldNormal, out _, out _);
+        if (ok)
+        {
+            whole.SetActive(false);
+            sliced.SetActive(true);
+        }
+        return ok;
+    }
+
+    private bool PerformDynamicCut(Vector3 cutDir, Vector3 bladeWorldPos, bool isRuntime,
+        out SliceOutcome outcome, out Vector3 worldNormal, out float topFraction, out Vector3 leafWorldCenter)
+    {
+        outcome = SliceOutcome.Sliced;
+        worldNormal = new Vector3(-cutDir.y, cutDir.x, 0f).normalized;
+        topFraction = 0.5f;
+        leafWorldCenter = transform.position;
+
+        if (whole == null || sliced == null) return false;
+        MeshFilter wholeFilter = whole.GetComponentInChildren<MeshFilter>(true);
+        MeshRenderer wholeRenderer = wholeFilter != null ? wholeFilter.GetComponent<MeshRenderer>() : null;
+        if (wholeFilter == null || wholeFilter.sharedMesh == null || wholeRenderer == null) return false;
+
+        Mesh wholeMesh = wholeFilter.sharedMesh;
+        if (!wholeMesh.isReadable) return false;
+
+        Transform wholeT = wholeFilter.transform;
+        Vector3 fruitCenter = wholeT.TransformPoint(wholeMesh.bounds.center);
+        float worldRadius = GetWholeProjectedRadius(worldNormal);
+
+        float rawOffset = Vector2.Dot(
+            new Vector2(bladeWorldPos.x - fruitCenter.x, bladeWorldPos.y - fruitCenter.y),
+            new Vector2(worldNormal.x, worldNormal.y)
+        );
+
+        bool leafCritCandidate = false;
+        if (hasCuttableLeaf)
+        {
+            leafWorldCenter = wholeT.TransformPoint(leafLocalCenter);
+            float worldLeafRadius = leafLocalRadius * Mathf.Max(wholeT.lossyScale.x, wholeT.lossyScale.y, wholeT.lossyScale.z);
+            Vector2 blade2 = new Vector2(bladeWorldPos.x, bladeWorldPos.y);
+            Vector2 dir2 = new Vector2(cutDir.x, cutDir.y);
+            Vector2 leaf2 = new Vector2(leafWorldCenter.x, leafWorldCenter.y);
+
+            float tAlongLine = Vector2.Dot(leaf2 - blade2, dir2);
+            Vector2 closestToLeaf = blade2 + dir2 * tAlongLine;
+            float distBladeLineToLeaf = Vector2.Distance(closestToLeaf, leaf2);
+
+            float leafOffsetAlongNormal = Vector2.Dot(
+                new Vector2(leafWorldCenter.x - fruitCenter.x, leafWorldCenter.y - fruitCenter.y),
+                new Vector2(worldNormal.x, worldNormal.y)
+            );
+
+            bool sameSideAsLeaf = Mathf.Abs(leafOffsetAlongNormal) < (worldLeafRadius * 0.45f)
+                || (Mathf.Sign(rawOffset) == Mathf.Sign(leafOffsetAlongNormal) && Mathf.Abs(rawOffset) >= Mathf.Abs(leafOffsetAlongNormal) * 0.65f);
+            bool farFromBodyCenter = Mathf.Abs(rawOffset) >= worldRadius * 0.58f;
+
+            if (distBladeLineToLeaf <= Mathf.Clamp(worldLeafRadius * 0.60f, 0.14f, 0.28f)
+                && sameSideAsLeaf
+                && farFromBodyCenter)
+            {
+                leafCritCandidate = true;
+            }
+        }
+
+        Vector3 worldPlanePoint = fruitCenter + worldNormal * rawOffset;
+        Vector3 localNormal = wholeT.InverseTransformDirection(worldNormal).normalized;
+        Vector3 localPoint = wholeT.InverseTransformPoint(worldPlanePoint);
+
+        MeshSlicer.Slice(wholeMesh, localNormal, localPoint, out Mesh topMesh, out Mesh bottomMesh);
+
+        int origSkinSubmeshes = wholeMesh.subMeshCount;
+        float topArea = ComputeSkinSurfaceArea(topMesh, origSkinSubmeshes);
+        float botArea = ComputeSkinSurfaceArea(bottomMesh, origSkinSubmeshes);
+        float totalArea = Mathf.Max(1e-5f, topArea + botArea);
+        float minAreaFraction = Mathf.Min(topArea, botArea) / totalArea;
+
+        // Trigger Leaf Critical only when cleanly clipping the outer leaf tip (< 12% body area)
+        if (leafCritCandidate && (topMesh.triangles.Length == 0 || bottomMesh.triangles.Length == 0 || minAreaFraction < 0.12f))
+        {
+            DestroyGeneratedMesh(topMesh, isRuntime);
+            DestroyGeneratedMesh(bottomMesh, isRuntime);
+
+            Vector3 neckWorld = Vector3.Lerp(fruitCenter, leafWorldCenter, 0.70f);
+            Vector3 neckLocal = wholeT.InverseTransformPoint(neckWorld);
+            MeshSlicer.Slice(wholeMesh, localNormal, neckLocal, out topMesh, out bottomMesh);
+
+            if (topMesh.triangles.Length == 0 || bottomMesh.triangles.Length == 0)
+            {
+                DestroyGeneratedMesh(topMesh, isRuntime);
+                DestroyGeneratedMesh(bottomMesh, isRuntime);
+                outcome = SliceOutcome.Grazed;
+                return false;
+            }
+
+            outcome = SliceOutcome.LeafCritical;
+            topArea = ComputeSkinSurfaceArea(topMesh, origSkinSubmeshes);
+            botArea = ComputeSkinSurfaceArea(bottomMesh, origSkinSubmeshes);
+            totalArea = Mathf.Max(1e-5f, topArea + botArea);
+        }
+        else if (topMesh.triangles.Length == 0 || bottomMesh.triangles.Length == 0 || minAreaFraction < 0.20f)
+        {
+            // Under 20% slice area without hitting a leaf -> graze deflection, do not count as cut!
+            DestroyGeneratedMesh(topMesh, isRuntime);
+            DestroyGeneratedMesh(bottomMesh, isRuntime);
+            outcome = SliceOutcome.Grazed;
+            return false;
+        }
+        else
+        {
+            outcome = SliceOutcome.Sliced;
+        }
+
+        StylizedMeshUtility.BakeSmoothOutlineNormals(topMesh);
+        StylizedMeshUtility.BakeSmoothOutlineNormals(bottomMesh);
+        runtimeGeneratedMeshes.Add(topMesh);
+        runtimeGeneratedMeshes.Add(bottomMesh);
+
+        topFraction = Mathf.Clamp(topArea / totalArea, 0.08f, 0.92f);
+
+        Material[] baseMats = wholeRenderer.sharedMaterials;
+        Material capMat = cachedInsideMaterial != null
+            ? cachedInsideMaterial
+            : (baseMats.Length > 0 ? baseMats[0] : null);
+        Material[] halfMats = new Material[baseMats.Length + 1];
+        for (int i = 0; i < baseMats.Length; i++) halfMats[i] = baseMats[i];
+        halfMats[baseMats.Length] = capMat;
+
+        // Preserve exact 3D pose of the whole fruit so cuts never snap or rotate unexpectedly
+        sliced.transform.position = wholeT.position;
+        sliced.transform.rotation = wholeT.rotation;
+
+        Rigidbody[] halves = sliced.GetComponentsInChildren<Rigidbody>(true);
+        for (int h = 0; h < halves.Length && h < 2; h++)
+        {
+            bool isTop = (h == 0);
+            Mesh halfMesh = isTop ? topMesh : bottomMesh;
+            halves[h].transform.localPosition = Vector3.zero;
+            halves[h].transform.localRotation = Quaternion.identity;
+            ApplyMeshAndMaterials(halves[h].gameObject, halfMesh, halfMats);
+
+            BoxCollider box = halves[h].GetComponent<BoxCollider>();
+            if (box != null)
+            {
+                Bounds b = halfMesh.bounds;
+                box.center = b.center;
+                box.size = Vector3.Max(b.size * 0.92f, new Vector3(0.22f, 0.22f, 0.22f));
+                box.isTrigger = false;
+                if (bouncyMaterialCache != null) box.sharedMaterial = bouncyMaterialCache;
+            }
+        }
+
+        return true;
+    }
+
+    private static void DestroyGeneratedMesh(Mesh m, bool isRuntime)
+    {
+        if (m == null) return;
+        if (isRuntime) Destroy(m);
+        else DestroyImmediate(m);
+    }
+
+    private static float ComputeSkinSurfaceArea(Mesh m, int skinSubmeshCount)
+    {
+        if (m == null || m.vertexCount == 0) return 0f;
+        Vector3[] verts = m.vertices;
+        float area = 0f;
+        int limit = Mathf.Min(skinSubmeshCount, m.subMeshCount);
+        for (int s = 0; s < limit; s++)
+        {
+            int[] tris = m.GetTriangles(s);
+            for (int i = 0; i + 2 < tris.Length; i += 3)
+            {
+                Vector3 a = verts[tris[i]];
+                Vector3 b = verts[tris[i + 1]];
+                Vector3 c = verts[tris[i + 2]];
+                area += Vector3.Cross(b - a, c - a).magnitude * 0.5f;
+            }
+        }
+        return area;
+    }
+
+    private void SpawnSlashFlash(Vector3 worldPos, Vector3 cutDir, Color tint, float scaleMult)
+    {
+        if (cachedFlashShader == null)
+        {
+            cachedFlashShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+        }
+        if (cachedFlashShader == null) return;
+
+        if (cachedQuadMesh == null)
+        {
+            GameObject tmp = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            cachedQuadMesh = tmp.GetComponent<MeshFilter>().sharedMesh;
+            Destroy(tmp);
+        }
+
+        var flashGo = new GameObject("SlashFlashVFX");
+        flashGo.transform.position = worldPos + Vector3.back * 0.65f;
+        float angle = Mathf.Atan2(cutDir.y, cutDir.x) * Mathf.Rad2Deg;
+        flashGo.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+        flashGo.transform.localScale = new Vector3(3.6f * scaleMult, 0.24f * scaleMult, 1f);
+
+        MeshFilter mf = flashGo.AddComponent<MeshFilter>();
+        mf.sharedMesh = cachedQuadMesh;
+
+        MeshRenderer mr = flashGo.AddComponent<MeshRenderer>();
+        Material mat = new Material(cachedFlashShader);
+        mat.color = new Color(tint.r, tint.g, tint.b, 0.95f);
+        mr.sharedMaterial = mat;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+
+        SlashFlashFade fade = flashGo.AddComponent<SlashFlashFade>();
+        fade.Initialize(mat, flashGo.transform.localScale, 0.18f);
+    }
+
+    private void SpawnGrazeSpark(Vector3 worldPos, Vector3 cutDir)
+    {
+        SpawnSlashFlash(worldPos, cutDir, new Color(0.85f, 0.88f, 0.94f, 0.65f), 0.45f);
+    }
+
+    private sealed class SlashFlashFade : MonoBehaviour
+    {
+        private Material mat;
+        private Vector3 startScale;
+        private Color baseColor;
+        private float duration;
+        private float elapsed;
+
+        public void Initialize(Material material, Vector3 initialScale, float life)
+        {
+            mat = material;
+            startScale = initialScale;
+            baseColor = material.color;
+            duration = life;
+        }
+
+        private void Update()
+        {
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / duration);
+
+            transform.localScale = new Vector3(
+                startScale.x * Mathf.Lerp(0.85f, 1.35f, t),
+                startScale.y * Mathf.Lerp(1.0f, 0.05f, t),
+                1f
+            );
+
+            if (mat != null)
+            {
+                Color c = baseColor;
+                c.a = Mathf.Lerp(baseColor.a, 0f, t);
+                mat.color = c;
+            }
+
+            if (elapsed >= duration)
+            {
+                if (mat != null) Destroy(mat);
+                Destroy(gameObject);
+            }
+        }
+    }
+
+    private float GetWholeProjectedRadius(Vector3 worldNormal)
+    {
+        if (whole == null) return 1f;
+        MeshFilter mf = whole.GetComponentInChildren<MeshFilter>(true);
+        if (mf == null || mf.sharedMesh == null) return 1f;
+
+        Vector3 ext = mf.sharedMesh.bounds.extents;
+        Vector3 localN = mf.transform.InverseTransformDirection(worldNormal);
+        Vector3 worldExt = Vector3.Scale(ext, mf.transform.lossyScale);
+        float r = Mathf.Abs(localN.x) * worldExt.x + Mathf.Abs(localN.y) * worldExt.y + Mathf.Abs(localN.z) * worldExt.z;
+        return Mathf.Max(0.25f, r);
     }
 
     private void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag("Player"))
-        {
-            Blade blade = other.GetComponent<Blade>();
-            Slice(blade.direction, blade.transform.position, blade.sliceForce, blade.playerId);
-        }
+        TryHandleBladeTrigger(other);
+    }
+
+    private void OnTriggerStay(Collider other)
+    {
+        TryHandleBladeTrigger(other);
+    }
+
+    private void TryHandleBladeTrigger(Collider other)
+    {
+        if (wasSliced || !other.CompareTag("Player")) return;
+        Blade blade = other.GetComponent<Blade>();
+        if (blade == null || !blade.slicing) return;
+
+        Vector2 a = new Vector2(blade.previousPosition.x, blade.previousPosition.y);
+        Vector2 b = new Vector2(blade.transform.position.x, blade.transform.position.y);
+        Vector2 c = GetWorldCenter2D();
+        Vector2 ab = b - a;
+        float lenSq = Vector2.Dot(ab, ab);
+        Vector2 hitPos2D = lenSq > 1e-6f ? a + ab * Mathf.Clamp01(Vector2.Dot(c - a, ab) / lenSq) : b;
+
+        Slice(blade.direction, new Vector3(hitPos2D.x, hitPos2D.y, 0f), blade.sliceForce, blade.playerId, blade);
     }
 }

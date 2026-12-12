@@ -39,6 +39,7 @@ public class GameManager : MonoBehaviour
     private readonly Dictionary<string, int> playerScores = new Dictionary<string, int>();
     private readonly List<string> playerOrder = new List<string>();
     private readonly List<Text> extraScoreTexts = new List<Text>();
+    private string bombOffenderPlayerId;
 
     private void Awake()
     {
@@ -99,6 +100,7 @@ public class GameManager : MonoBehaviour
         IsInMenu = true;
         IsPaused = false;
         IsGameOver = false;
+        bombOffenderPlayerId = null;
         Time.timeScale = 1f;
 
         ClearScene();
@@ -150,6 +152,7 @@ public class GameManager : MonoBehaviour
         IsPaused = false;
         IsGameOver = false;
         GameOverReason = "";
+        bombOffenderPlayerId = null;
 
         TimeRemaining = timedModeSeconds;
         LivesRemaining = classicLives;
@@ -214,6 +217,20 @@ public class GameManager : MonoBehaviour
         {
             PlayerPrefs.SetFloat("hiscore", score);
         }
+    }
+
+    public void AwardCombo(int comboCount, Vector3 worldPos, string playerId = "local")
+    {
+        if (comboCount < 3 || IsGameOver || IsInMenu) return;
+        IncreaseScore(comboCount, playerId);
+        DojoMenuUI.Instance?.ShowFloatingPopup(
+            worldPos + Vector3.up * 0.35f,
+            $"{comboCount}x +{comboCount}",
+            new Color(1f, 0.85f, 0.22f, 1f),
+            30f,
+            0.78f,
+            54f
+        );
     }
 
     public void NotifyMissedFruit()
@@ -310,16 +327,34 @@ public class GameManager : MonoBehaviour
         public Color color;
     }
 
+    private string GetPlayerDisplayLabel(string playerId)
+    {
+        if (string.IsNullOrEmpty(playerId) || playerId == "local") return "MOUSE";
+        int phoneIdx = 1;
+        for (int i = 0; i < playerOrder.Count; i++)
+        {
+            if (playerOrder[i] == "local") continue;
+            if (playerOrder[i] == playerId) return $"P{phoneIdx}";
+            phoneIdx++;
+        }
+        return "PLAYER";
+    }
+
     public void GetFinalResults(List<PlayerResult> results, out string winnerBanner)
     {
         results.Clear();
         winnerBanner = string.Empty;
 
+        int offenderIndex = -1;
         int phoneIdx = 1;
         for (int i = 0; i < playerOrder.Count; i++)
         {
             string id = playerOrder[i];
-            string label = id == "local" ? "MOUSE" : $"P{phoneIdx++}";
+            bool isOffender = !string.IsNullOrEmpty(bombOffenderPlayerId) && id == bombOffenderPlayerId;
+            if (isOffender) offenderIndex = i;
+
+            string baseLabel = id == "local" ? "MOUSE" : $"P{phoneIdx++}";
+            string label = isOffender ? $"{baseLabel} (BOMB)" : baseLabel;
             Color c = id == "local"
                 ? new Color(1f, 0.88f, 0.2f, 1f)
                 : (PlayerBladeManager.Instance != null ? PlayerBladeManager.Instance.GetPlayerColor(id) : Color.cyan);
@@ -328,12 +363,15 @@ public class GameManager : MonoBehaviour
 
         if (results.Count >= 2)
         {
-            int bestScore = -1;
-            int bestIdx = 0;
+            // In multiplayer bomb game-over, the bomb hitter loses automatically even if they had the top score
+            int bestScore = int.MinValue;
+            int bestIdx = -1;
             bool tie = false;
 
             for (int i = 0; i < results.Count; i++)
             {
+                if (i == offenderIndex) continue;
+
                 if (results[i].score > bestScore)
                 {
                     bestScore = results[i].score;
@@ -346,27 +384,45 @@ public class GameManager : MonoBehaviour
                 }
             }
 
-            winnerBanner = tie ? "IT'S A TIE!" : $"{results[bestIdx].label} WON!";
+            if (bestIdx >= 0)
+            {
+                string rawWinnerLabel = playerOrder[bestIdx] == "local" ? "MOUSE" : results[bestIdx].label;
+                winnerBanner = tie ? "IT'S A TIE!" : $"{rawWinnerLabel} WON!";
+            }
         }
     }
 
-    public void Explode()
+    public void Explode(string offenderPlayerId = null)
     {
         if (IsGameOver) return;
 
+        string normalizedOffender = string.IsNullOrEmpty(offenderPlayerId) ? "local" : offenderPlayerId;
+
         if (CurrentMode == GameMode.Timed)
         {
-            // In Timed mode, bombs deduct points with a brief flash instead of ending the round
-            for (int i = 0; i < playerOrder.Count; i++)
+            if (playerOrder.Count >= 2 && playerScores.ContainsKey(normalizedOffender))
             {
-                string id = playerOrder[i];
-                playerScores[id] = Mathf.Max(0, playerScores[id] - timedBombPenalty);
+                int prev = playerScores[normalizedOffender];
+                int next = Mathf.Max(0, prev - timedBombPenalty);
+                playerScores[normalizedOffender] = next;
+                score = Mathf.Max(0, score - (prev - next));
             }
-            score = Mathf.Max(0, score - timedBombPenalty);
+            else
+            {
+                for (int i = 0; i < playerOrder.Count; i++)
+                {
+                    string id = playerOrder[i];
+                    playerScores[id] = Mathf.Max(0, playerScores[id] - timedBombPenalty);
+                }
+                score = Mathf.Max(0, score - timedBombPenalty);
+            }
             UpdateScoreDisplay();
             StartCoroutine(BriefFlash());
             return;
         }
+
+        RegisterPlayer(normalizedOffender);
+        bombOffenderPlayerId = normalizedOffender;
 
         if (blade != null) blade.enabled = false;
         if (spawner != null) spawner.enabled = false;
@@ -420,6 +476,9 @@ public class GameManager : MonoBehaviour
         yield return new WaitForSecondsRealtime(0.6f);
 
         if (fadeImage != null) fadeImage.color = Color.clear;
-        EndGame("BOMB HIT!");
+        string reason = !string.IsNullOrEmpty(bombOffenderPlayerId) && playerOrder.Count >= 2
+            ? $"{GetPlayerDisplayLabel(bombOffenderPlayerId)} HIT A BOMB!"
+            : "BOMB HIT!";
+        EndGame(reason);
     }
 }

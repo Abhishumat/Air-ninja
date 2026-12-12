@@ -1,0 +1,14 @@
+Stylized Low-Poly Fruit Models & Attribution
+=============================================
+Base meshes sourced from Poly Pizza (CC-BY 3.0) and processed with flat-shaded normals,
+clean UVs, and custom low-poly foliage attachments:
+
+- Apple: "Apple" by jeremy (poly.pizza/m/4tOmpD9-xsV) - CC-BY 3.0
+- Watermelon: "Watermelon" by jeremy (poly.pizza/m/5NXaNnNIzfC) - CC-BY 3.0
+- Orange: "An Orange" by Ivan Kraft (poly.pizza/m/abyCKYOa770) - CC-BY 3.0
+- Lemon: "Lemon" by jeremy (poly.pizza/m/dYqoTOPqeas) - CC-BY 3.0 (plus custom stem & leaf)
+- Banana: "Banana" by Poly by Google (poly.pizza/m/ahOO6wz8sV0) - CC-BY 3.0
+- Strawberry: "Strawberry" by jeremy (poly.pizza/m/caHYgkd5At4) - CC-BY 3.0
+- Pineapple: "Pineapple" by jeremy (poly.pizza/m/7B_hERcgTZW) - CC-BY 3.0
+- Pear: "Pear" by jeremy (poly.pizza/m/3Mp-3PRh7Tb) - CC-BY 3.0 (plus custom leaf)
+- Kiwi & Mango: Custom sculpted geodesic-faceted low-poly meshes (CC0)

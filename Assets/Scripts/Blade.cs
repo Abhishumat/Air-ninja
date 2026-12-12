@@ -12,8 +12,14 @@ public class Blade : MonoBehaviour
 
     public string playerId { get; private set; } = "local";
     public Vector3 direction { get; private set; }
+    public Vector3 previousPosition { get; private set; }
     public bool slicing { get; private set; }
     [SerializeField] private Material trailMaterial;
+
+    private int strokeComboCount;
+    private float lastComboHitTime;
+    private Vector3 lastComboHitWorldPos;
+    private const float ComboWindowSeconds = 0.28f;
 
     private void Awake()
     {
@@ -79,6 +85,90 @@ public class Blade : MonoBehaviour
         }
     }
 
+    private void LateUpdate()
+    {
+        if (strokeComboCount > 0 && (Time.time - lastComboHitTime) >= ComboWindowSeconds)
+        {
+            FlushCombo();
+        }
+    }
+
+    public void RegisterSuccessfulSlice(Vector3 worldPos)
+    {
+        if (Time.time - lastComboHitTime > ComboWindowSeconds)
+        {
+            FlushCombo();
+        }
+
+        strokeComboCount++;
+        lastComboHitTime = Time.time;
+        lastComboHitWorldPos = worldPos;
+    }
+
+    private void FlushCombo()
+    {
+        int count = strokeComboCount;
+        Vector3 popupPos = lastComboHitWorldPos;
+        strokeComboCount = 0;
+
+        if (count >= 3 && GameManager.Instance != null)
+        {
+            GameManager.Instance.AwardCombo(count, popupPos, playerId);
+        }
+    }
+
+    private void PerformSweptSliceCheck(Vector3 segStart, Vector3 segEnd)
+    {
+        Vector3 move = segEnd - segStart;
+        move.z = 0f;
+        if (move.sqrMagnitude < 1e-6f) return;
+
+        // Check active fruits via swept XY segment so fast swipes and rim-to-center cuts never tunnel or get stuck
+        for (int i = Fruit.ActiveFruits.Count - 1; i >= 0; i--)
+        {
+            Fruit f = Fruit.ActiveFruits[i];
+            if (f == null || f.WasSliced) continue;
+
+            Vector2 a = new Vector2(segStart.x, segStart.y);
+            Vector2 b = new Vector2(segEnd.x, segEnd.y);
+            Vector2 c = f.GetWorldCenter2D();
+
+            Vector2 ab = b - a;
+            float abLenSq = Vector2.Dot(ab, ab);
+            float t = abLenSq > 1e-6f ? Mathf.Clamp01(Vector2.Dot(c - a, ab) / abLenSq) : 0f;
+            Vector2 closest = a + ab * t;
+            float hitRadius = f.GetTriggerHitRadius() + 0.32f;
+
+            if ((closest - c).sqrMagnitude <= hitRadius * hitRadius)
+            {
+                f.SliceFromBlade(move, new Vector3(closest.x, closest.y, 0f), sliceForce, playerId, this);
+            }
+        }
+
+        // Check active bombs via same swept XY segment
+        for (int i = Bomb.ActiveBombs.Count - 1; i >= 0; i--)
+        {
+            Bomb bomb = Bomb.ActiveBombs[i];
+            if (bomb == null) continue;
+
+            Vector2 a = new Vector2(segStart.x, segStart.y);
+            Vector2 b = new Vector2(segEnd.x, segEnd.y);
+            Vector3 bp = bomb.transform.position;
+            Vector2 c = new Vector2(bp.x, bp.y);
+
+            Vector2 ab = b - a;
+            float abLenSq = Vector2.Dot(ab, ab);
+            float t = abLenSq > 1e-6f ? Mathf.Clamp01(Vector2.Dot(c - a, ab) / abLenSq) : 0f;
+            Vector2 closest = a + ab * t;
+            float hitRadius = bomb.GetHitRadius() + 0.25f;
+
+            if ((closest - c).sqrMagnitude <= hitRadius * hitRadius)
+            {
+                bomb.TriggerExplosion(playerId);
+            }
+        }
+    }
+
     public void InitializePlayer(string id, Color trailColor)
     {
         playerId = id;
@@ -114,7 +204,9 @@ public class Blade : MonoBehaviour
     {
         Vector3 screenPos = new Vector3(normalizedPos.x * Screen.width, normalizedPos.y * Screen.height, 0f);
         transform.position = ScreenToPlayPlane(screenPos);
+        previousPosition = transform.position;
 
+        strokeComboCount = 0;
         slicing = true;
         sliceCollider.enabled = true;
         sliceTrail.enabled = true;
@@ -127,12 +219,20 @@ public class Blade : MonoBehaviour
 
         Vector3 screenPos = new Vector3(normalizedPos.x * Screen.width, normalizedPos.y * Screen.height, 0f);
         Vector3 newPosition = ScreenToPlayPlane(screenPos);
-        direction = newPosition - transform.position;
+        Vector3 prev = transform.position;
+        previousPosition = prev;
+        direction = newPosition - prev;
 
-        float velocity = direction.magnitude / Time.deltaTime;
-        sliceCollider.enabled = velocity > minSliceVelocity;
+        float dt = Mathf.Max(Time.deltaTime, 0.0001f);
+        float velocity = direction.magnitude / dt;
+        bool activeMove = velocity > minSliceVelocity || direction.sqrMagnitude > 0.0001f;
+        sliceCollider.enabled = activeMove;
 
         transform.position = newPosition;
+        if (activeMove)
+        {
+            PerformSweptSliceCheck(prev, newPosition);
+        }
     }
 
     public void EndNormalizedSlice()
@@ -143,7 +243,9 @@ public class Blade : MonoBehaviour
     private void StartSlice()
     {
         transform.position = ScreenToPlayPlane(Input.mousePosition);
+        previousPosition = transform.position;
 
+        strokeComboCount = 0;
         slicing = true;
         sliceCollider.enabled = true;
         sliceTrail.enabled = true;
@@ -152,6 +254,7 @@ public class Blade : MonoBehaviour
 
     private void StopSlice()
     {
+        FlushCombo();
         slicing = false;
         sliceCollider.enabled = false;
         sliceTrail.enabled = false;
@@ -160,12 +263,20 @@ public class Blade : MonoBehaviour
     private void ContinueSlice()
     {
         Vector3 newPosition = ScreenToPlayPlane(Input.mousePosition);
-        direction = newPosition - transform.position;
+        Vector3 prev = transform.position;
+        previousPosition = prev;
+        direction = newPosition - prev;
 
-        float velocity = direction.magnitude / Time.deltaTime;
-        sliceCollider.enabled = velocity > minSliceVelocity;
+        float dt = Mathf.Max(Time.deltaTime, 0.0001f);
+        float velocity = direction.magnitude / dt;
+        bool activeMove = velocity > minSliceVelocity || direction.sqrMagnitude > 0.0001f;
+        sliceCollider.enabled = activeMove;
 
         transform.position = newPosition;
+        if (activeMove)
+        {
+            PerformSweptSliceCheck(prev, newPosition);
+        }
     }
 
     private Vector3 ScreenToPlayPlane(Vector3 screenPos)
