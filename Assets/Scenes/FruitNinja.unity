@@ -20,10 +20,10 @@ RenderSettings:
   m_FogDensity: 0.01
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.48, g: 0.47, b: 0.54, a: 1}
-  m_AmbientEquatorColor: {r: 0.34, g: 0.29, b: 0.25, a: 1}
-  m_AmbientGroundColor: {r: 0.16, g: 0.13, b: 0.14, a: 1}
-  m_AmbientIntensity: 0.82
+  m_AmbientSkyColor: {r: 0.42, g: 0.4, b: 0.45, a: 1}
+  m_AmbientEquatorColor: {r: 0.26, g: 0.22, b: 0.2, a: 1}
+  m_AmbientGroundColor: {r: 0.12, g: 0.1, b: 0.13, a: 1}
+  m_AmbientIntensity: 0.72
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
   m_SkyboxMaterial: {fileID: 10304, guid: 0000000000000000f000000000000000, type: 0}
@@ -287,8 +287,8 @@ Light:
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 1
-  m_Color: {r: 1, g: 0.95, b: 0.88, a: 1}
-  m_Intensity: 1.32
+  m_Color: {r: 1, g: 0.94, b: 0.85, a: 1}
+  m_Intensity: 1.56
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -297,7 +297,7 @@ Light:
     m_Type: 1
     m_Resolution: 0
     m_CustomResolution: -1
-    m_Strength: 0.42
+    m_Strength: 0.48
     m_Bias: 0.05
     m_NormalBias: 0.4
     m_NearPlane: 0.2
@@ -939,16 +939,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   fruitPrefabs:
-  - {fileID: 1345022896480124042, guid: a90ffa1befc33e4479cfb37fb5dece47, type: 3}
   - {fileID: 1322510157125763251, guid: e80fcfc9f70e2c640a4d22775c8860de, type: 3}
-  - {fileID: 9137535743039622809, guid: 6a28310721d8ca54086c5c300a663b94, type: 3}
+  - {fileID: 1345022896480124042, guid: a90ffa1befc33e4479cfb37fb5dece47, type: 3}
   - {fileID: 6161171722280899850, guid: 024483f068cf0b145911881e8958d511, type: 3}
   - {fileID: 3469416261526121853, guid: d5e3dc92758004c448ebb9c91d4562cd, type: 3}
-  - {fileID: 7906719674289151985, guid: 65ffd2d12a189284b8d873ae1da34887, type: 3}
-  - {fileID: 4438979285098054714, guid: a819ff07a4ac96047adb7c0a4fc7c5bb, type: 3}
-  - {fileID: 25622319311952081, guid: ace3f6d7ad2ee2344bfe4c9770bd0237, type: 3}
-  - {fileID: 3238734227948755658, guid: c429d9532fdb4914a8b170f5740c9625, type: 3}
-  - {fileID: 4358252594063037324, guid: c96ce53d8dd915b44b6dbd44155e3892, type: 3}
+  - {fileID: 9137535743039622809, guid: 6a28310721d8ca54086c5c300a663b94, type: 3}
   customFruits: []
   bombPrefab: {fileID: 502755466114576495, guid: d99c48bb415f49e47980e58f71e639bb, type: 3}
   bombChance: 0.05
@@ -1093,7 +1088,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0.7071068, y: 0, z: 0, w: 0.7071068}
   m_LocalPosition: {x: 0, y: 0, z: 5}
-  m_LocalScale: {x: 10, y: 10, z: 10}
+  m_LocalScale: {x: 12, y: 12, z: 12}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
@@ -1191,9 +1186,9 @@ Light:
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 0
-  m_Color: {r: 1, g: 0.74, b: 0.38, a: 1}
-  m_Intensity: 2.2
-  m_Range: 32
+  m_Color: {r: 1, g: 0.72, b: 0.36, a: 1}
+  m_Intensity: 4.1
+  m_Range: 28
   m_SpotAngle: 164.6
   m_InnerSpotAngle: 21.80208
   m_CookieSize2D: {x: 10, y: 10}
@@ -1288,8 +1283,8 @@ Light:
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 1
-  m_Color: {r: 0.56, g: 0.8, b: 1, a: 1}
-  m_Intensity: 0.45
+  m_Color: {r: 0.58, g: 0.78, b: 1, a: 1}
+  m_Intensity: 0.13
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
