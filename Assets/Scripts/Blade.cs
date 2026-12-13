@@ -22,6 +22,7 @@ public class Blade : MonoBehaviour
     private const float ComboWindowSeconds = 0.32f;
 
     private Material trailRuntimeMaterial;
+    private Material swordCursorMaterial;
     private Color baseTrailColor = new Color(0.80f, 0.96f, 1.00f, 1.00f);
     private float smoothedSpeed;
     private const float BaseTrailWidth = 0.72f;
@@ -114,6 +115,12 @@ public class Blade : MonoBehaviour
             if (Application.isPlaying) Destroy(trailRuntimeMaterial);
             else DestroyImmediate(trailRuntimeMaterial);
             trailRuntimeMaterial = null;
+        }
+        if (swordCursorMaterial != null)
+        {
+            if (Application.isPlaying) Destroy(swordCursorMaterial);
+            else DestroyImmediate(swordCursorMaterial);
+            swordCursorMaterial = null;
         }
     }
 
@@ -255,7 +262,9 @@ public class Blade : MonoBehaviour
         Renderer r = marker.GetComponent<Renderer>();
         if (r != null)
         {
-            r.material.color = trailColor;
+            swordCursorMaterial = new Material(r.sharedMaterial);
+            swordCursorMaterial.color = trailColor;
+            r.sharedMaterial = swordCursorMaterial;
         }
 
         MoveToNormalized(new Vector2(0.5f, 0.5f));

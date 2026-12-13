@@ -35,10 +35,17 @@ public class Fruit : MonoBehaviour
     private Material cachedInsideMaterial;
     private Camera cachedMainCamera;
     private readonly List<Mesh> runtimeGeneratedMeshes = new List<Mesh>();
+    private readonly List<Material> runtimeGeneratedMaterials = new List<Material>();
 
     public bool WasSliced => wasSliced;
 
     private static Shader cachedFlashShader;
+    private static Material cachedFlashMaterial;
+    private static readonly int FlashColorId = Shader.PropertyToID("_Color");
+    private static Shader cachedStylizedShader;
+    private static Material cachedWatermelonStripeMaterial;
+    private static Material cachedWatermelonStripeSource;
+    private static PhysicsMaterial sharedFallbackBouncyMaterial;
     private static Mesh cachedQuadMesh;
 
     private enum SliceOutcome
@@ -131,15 +138,16 @@ public class Fruit : MonoBehaviour
         Mesh wholeMesh = MeshSlicer.ExtractNormalizedMesh(def.modelPrefab, 1.95f * def.scale, out Material[] baseMats);
         StylizedMeshUtility.BakeSmoothOutlineNormals(wholeMesh);
         runtimeGeneratedMeshes.Add(wholeMesh);
-        Material[] stylizedMats = BuildStylizedMaterialArray(baseMats, def.materialOverrides);
+        Material[] stylizedMats = BuildStylizedMaterialArray(baseMats, def.materialOverrides, runtimeGeneratedMaterials);
         CacheLeafMetadata(wholeMesh, stylizedMats);
 
         Material capMat = def.insideCapMaterial;
         if (capMat == null)
         {
-            Shader stylized = Shader.Find("FruitNinja/StylizedFruit");
+            Shader stylized = GetStylizedShader();
             capMat = new Material(stylized != null ? stylized : Shader.Find("Standard"));
             capMat.color = Color.Lerp(def.juiceColor, Color.white, 0.35f);
+            runtimeGeneratedMaterials.Add(capMat);
         }
         cachedInsideMaterial = capMat;
         supportsDynamicCut = true;
@@ -212,9 +220,18 @@ public class Fruit : MonoBehaviour
         }
     }
 
-    private static Material[] BuildStylizedMaterialArray(Material[] baseMats, Material[] overrides)
+    private static Shader GetStylizedShader()
     {
-        Shader stylized = Shader.Find("FruitNinja/StylizedFruit");
+        if (cachedStylizedShader == null)
+        {
+            cachedStylizedShader = Shader.Find("FruitNinja/StylizedFruit");
+        }
+        return cachedStylizedShader;
+    }
+
+    private static Material[] BuildStylizedMaterialArray(Material[] baseMats, Material[] overrides, List<Material> createdMaterials)
+    {
+        Shader stylized = GetStylizedShader();
         Material[] result = new Material[baseMats.Length];
         for (int i = 0; i < baseMats.Length; i++)
         {
@@ -237,6 +254,7 @@ public class Fruit : MonoBehaviour
                     mat.mainTexture = src.mainTexture;
                 }
             }
+            createdMaterials?.Add(mat);
             result[i] = mat;
         }
         return result;
@@ -360,12 +378,24 @@ public class Fruit : MonoBehaviour
         if (watermelonStripeMaterial != null) return watermelonStripeMaterial;
         if (fruitKind != FruitKind.Watermelon || outsideMat == null) return outsideMat;
 
-        Material mat = new Material(outsideMat);
-        mat.name = "Watermelon_Stripe_Runtime";
-        mat.color = new Color(1.55f, 1.85f, 1.15f, 1f);
-        if (mat.HasProperty("_ShadowColor"))
-            mat.SetColor("_ShadowColor", new Color(0.36f, 0.60f, 0.34f, 1f));
-        return mat;
+        if (cachedWatermelonStripeMaterial == null || cachedWatermelonStripeSource != outsideMat)
+        {
+            if (cachedWatermelonStripeMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(cachedWatermelonStripeMaterial);
+                else DestroyImmediate(cachedWatermelonStripeMaterial);
+            }
+            cachedWatermelonStripeSource = outsideMat;
+            cachedWatermelonStripeMaterial = new Material(outsideMat)
+            {
+                name = "Watermelon_Stripe_Runtime",
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            cachedWatermelonStripeMaterial.color = new Color(1.55f, 1.85f, 1.15f, 1f);
+            if (cachedWatermelonStripeMaterial.HasProperty("_ShadowColor"))
+                cachedWatermelonStripeMaterial.SetColor("_ShadowColor", new Color(0.36f, 0.60f, 0.34f, 1f));
+        }
+        return cachedWatermelonStripeMaterial;
     }
 
     private void AssignStylizedModel(GameObject targetRoot, GameObject modelPrefab, Material outsideMat, Material insideMat, Material stripeMat)
@@ -473,13 +503,17 @@ public class Fruit : MonoBehaviour
 
         if (bouncyMaterialCache == null)
         {
-            bouncyMaterialCache = new PhysicsMaterial("FruitBouncyFallback")
+            if (sharedFallbackBouncyMaterial == null)
             {
-                bounciness = 0.55f,
-                dynamicFriction = 0.15f,
-                staticFriction = 0.15f,
-                bounceCombine = PhysicsMaterialCombine.Maximum
-            };
+                sharedFallbackBouncyMaterial = new PhysicsMaterial("FruitBouncyFallback")
+                {
+                    bounciness = 0.55f,
+                    dynamicFriction = 0.15f,
+                    staticFriction = 0.15f,
+                    bounceCombine = PhysicsMaterialCombine.Maximum
+                };
+            }
+            bouncyMaterialCache = sharedFallbackBouncyMaterial;
         }
 
         if (fruitRigidbody != null)
@@ -635,13 +669,26 @@ public class Fruit : MonoBehaviour
     {
         for (int i = 0; i < runtimeGeneratedMeshes.Count; i++)
         {
-            if (runtimeGeneratedMeshes[i] != null)
+            Mesh mesh = runtimeGeneratedMeshes[i];
+            if (mesh != null)
             {
-                if (Application.isPlaying) Destroy(runtimeGeneratedMeshes[i]);
-                else DestroyImmediate(runtimeGeneratedMeshes[i]);
+                StylizedMeshUtility.ForgetMesh(mesh);
+                if (Application.isPlaying) Destroy(mesh);
+                else DestroyImmediate(mesh);
             }
         }
         runtimeGeneratedMeshes.Clear();
+
+        for (int i = 0; i < runtimeGeneratedMaterials.Count; i++)
+        {
+            Material mat = runtimeGeneratedMaterials[i];
+            if (mat != null)
+            {
+                if (Application.isPlaying) Destroy(mat);
+                else DestroyImmediate(mat);
+            }
+        }
+        runtimeGeneratedMaterials.Clear();
     }
 
     private void Slice(Vector3 direction, Vector3 position, float force, string playerId = "local", Blade slicingBlade = null)
@@ -1030,11 +1077,19 @@ public class Fruit : MonoBehaviour
 
     private void SpawnSlashFlash(Vector3 worldPos, Vector3 cutDir, Color tint, float scaleMult)
     {
-        if (cachedFlashShader == null)
+        if (cachedFlashMaterial == null)
         {
-            cachedFlashShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+            if (cachedFlashShader == null)
+            {
+                cachedFlashShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color");
+            }
+            if (cachedFlashShader == null) return;
+            cachedFlashMaterial = new Material(cachedFlashShader)
+            {
+                name = "SlashFlash_SharedRuntime",
+                hideFlags = HideFlags.HideAndDontSave
+            };
         }
-        if (cachedFlashShader == null) return;
 
         if (cachedQuadMesh == null)
         {
@@ -1053,14 +1108,12 @@ public class Fruit : MonoBehaviour
         mf.sharedMesh = cachedQuadMesh;
 
         MeshRenderer mr = flashGo.AddComponent<MeshRenderer>();
-        Material mat = new Material(cachedFlashShader);
-        mat.color = new Color(tint.r, tint.g, tint.b, 0.95f);
-        mr.sharedMaterial = mat;
+        mr.sharedMaterial = cachedFlashMaterial;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
 
         SlashFlashFade fade = flashGo.AddComponent<SlashFlashFade>();
-        fade.Initialize(mat, flashGo.transform.localScale, 0.18f);
+        fade.Initialize(mr, new Color(tint.r, tint.g, tint.b, 0.95f), flashGo.transform.localScale, 0.18f);
     }
 
     private void SpawnGrazeSpark(Vector3 worldPos, Vector3 cutDir)
@@ -1070,18 +1123,29 @@ public class Fruit : MonoBehaviour
 
     private sealed class SlashFlashFade : MonoBehaviour
     {
-        private Material mat;
+        private MeshRenderer mr;
+        private MaterialPropertyBlock propBlock;
         private Vector3 startScale;
         private Color baseColor;
         private float duration;
         private float elapsed;
 
-        public void Initialize(Material material, Vector3 initialScale, float life)
+        public void Initialize(MeshRenderer renderer, Color color, Vector3 initialScale, float life)
         {
-            mat = material;
+            mr = renderer;
+            propBlock = new MaterialPropertyBlock();
             startScale = initialScale;
-            baseColor = material.color;
+            baseColor = color;
             duration = life;
+            ApplyColor(baseColor);
+        }
+
+        private void ApplyColor(Color c)
+        {
+            if (mr == null) return;
+            mr.GetPropertyBlock(propBlock);
+            propBlock.SetColor(FlashColorId, c);
+            mr.SetPropertyBlock(propBlock);
         }
 
         private void Update()
@@ -1095,16 +1159,12 @@ public class Fruit : MonoBehaviour
                 1f
             );
 
-            if (mat != null)
-            {
-                Color c = baseColor;
-                c.a = Mathf.Lerp(baseColor.a, 0f, t);
-                mat.color = c;
-            }
+            Color c = baseColor;
+            c.a = Mathf.Lerp(baseColor.a, 0f, t);
+            ApplyColor(c);
 
             if (elapsed >= duration)
             {
-                if (mat != null) Destroy(mat);
                 Destroy(gameObject);
             }
         }

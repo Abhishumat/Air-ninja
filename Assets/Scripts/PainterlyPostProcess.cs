@@ -5,7 +5,6 @@ using UnityEngine;
 /// and depth-occluded Volumetric God Rays post-processing effect.
 /// Runs before Screen Space - Overlay UI so HUD scores and menus remain razor sharp.
 /// </summary>
-[ExecuteAlways]
 [RequireComponent(typeof(Camera))]
 public class PainterlyPostProcess : MonoBehaviour
 {
@@ -41,6 +40,30 @@ public class PainterlyPostProcess : MonoBehaviour
     [Range(0f, 0.8f)] public float vignetteStrength = 0.22f;
     public Color vignetteColor = new Color(0.05f, 0.04f, 0.04f, 1f);
 
+    private static Shader cachedPostShader;
+    private static readonly int PaintStrengthId = Shader.PropertyToID("_PaintStrength");
+    private static readonly int BrushRadiusId = Shader.PropertyToID("_BrushRadius");
+    private static readonly int CanvasGrainId = Shader.PropertyToID("_CanvasGrain");
+    private static readonly int FocusDistanceId = Shader.PropertyToID("_FocusDistance");
+    private static readonly int NearFocusStartId = Shader.PropertyToID("_NearFocusStart");
+    private static readonly int NearFocusFullId = Shader.PropertyToID("_NearFocusFull");
+    private static readonly int DofMaxBlurPixelsId = Shader.PropertyToID("_DofMaxBlurPixels");
+    private static readonly int FarBlurStrengthId = Shader.PropertyToID("_FarBlurStrength");
+    private static readonly int VolumetricSourceUvId = Shader.PropertyToID("_VolumetricSourceUV");
+    private static readonly int VolumetricColorId = Shader.PropertyToID("_VolumetricColor");
+    private static readonly int VolumetricRayStrengthId = Shader.PropertyToID("_VolumetricRayStrength");
+    private static readonly int VolumetricDecayId = Shader.PropertyToID("_VolumetricDecay");
+    private static readonly int DepthMistColorId = Shader.PropertyToID("_DepthMistColor");
+    private static readonly int DepthMistStrengthId = Shader.PropertyToID("_DepthMistStrength");
+    private static readonly int SideLightColorId = Shader.PropertyToID("_SideLightColor");
+    private static readonly int SideLightGlowStrengthId = Shader.PropertyToID("_SideLightGlowStrength");
+    private static readonly int ShadowTintId = Shader.PropertyToID("_ShadowTint");
+    private static readonly int HighlightTintId = Shader.PropertyToID("_HighlightTint");
+    private static readonly int SaturationId = Shader.PropertyToID("_Saturation");
+    private static readonly int ContrastId = Shader.PropertyToID("_Contrast");
+    private static readonly int VignetteStrengthId = Shader.PropertyToID("_VignetteStrength");
+    private static readonly int VignetteColorId = Shader.PropertyToID("_VignetteColor");
+
     private Material postMaterial;
     private Camera cachedCam;
 
@@ -53,11 +76,6 @@ public class PainterlyPostProcess : MonoBehaviour
             if (isAirNinja) ApplyNightSkyPreset();
             else ApplyDojoPreset();
         }
-        EnsureDepthMode();
-    }
-
-    private void Update()
-    {
         EnsureDepthMode();
     }
 
@@ -144,48 +162,62 @@ public class PainterlyPostProcess : MonoBehaviour
 
     private void OnRenderImage(RenderTexture source, RenderTexture destination)
     {
-        EnsureDepthMode();
-
-        Shader shader = Shader.Find("Hidden/FruitNinja/PainterlyPostProcess");
-        if (shader == null || !shader.isSupported)
+        if (!GameSettings.PostProcessEnabled)
         {
             Graphics.Blit(source, destination);
             return;
         }
 
-        if (postMaterial == null || postMaterial.shader != shader)
+        EnsureDepthMode();
+
+        if (cachedPostShader == null)
         {
-            postMaterial = new Material(shader)
+            cachedPostShader = Shader.Find("Hidden/FruitNinja/PainterlyPostProcess");
+        }
+        if (cachedPostShader == null || !cachedPostShader.isSupported)
+        {
+            Graphics.Blit(source, destination);
+            return;
+        }
+
+        if (postMaterial == null || postMaterial.shader != cachedPostShader)
+        {
+            if (postMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(postMaterial);
+                else DestroyImmediate(postMaterial);
+            }
+            postMaterial = new Material(cachedPostShader)
             {
                 hideFlags = HideFlags.HideAndDontSave
             };
         }
 
-        postMaterial.SetFloat("_PaintStrength", paintStrength);
-        postMaterial.SetFloat("_BrushRadius", brushRadius);
-        postMaterial.SetFloat("_CanvasGrain", canvasGrain);
+        postMaterial.SetFloat(PaintStrengthId, paintStrength);
+        postMaterial.SetFloat(BrushRadiusId, brushRadius);
+        postMaterial.SetFloat(CanvasGrainId, canvasGrain);
 
-        postMaterial.SetFloat("_FocusDistance", focusDistance);
-        postMaterial.SetFloat("_NearFocusStart", nearFocusStart);
-        postMaterial.SetFloat("_NearFocusFull", nearFocusFull);
-        postMaterial.SetFloat("_DofMaxBlurPixels", enableDepthOfField ? dofMaxBlurPixels : 0f);
-        postMaterial.SetFloat("_FarBlurStrength", enableDepthOfField ? farBlurStrength : 0f);
+        postMaterial.SetFloat(FocusDistanceId, focusDistance);
+        postMaterial.SetFloat(NearFocusStartId, nearFocusStart);
+        postMaterial.SetFloat(NearFocusFullId, nearFocusFull);
+        postMaterial.SetFloat(DofMaxBlurPixelsId, enableDepthOfField ? dofMaxBlurPixels : 0f);
+        postMaterial.SetFloat(FarBlurStrengthId, enableDepthOfField ? farBlurStrength : 0f);
 
-        postMaterial.SetVector("_VolumetricSourceUV", new Vector4(volumetricSourceViewport.x, volumetricSourceViewport.y, 0f, 0f));
-        postMaterial.SetColor("_VolumetricColor", volumetricRayColor);
-        postMaterial.SetFloat("_VolumetricRayStrength", enableVolumetrics ? volumetricRayStrength : 0f);
-        postMaterial.SetFloat("_VolumetricDecay", volumetricDecay);
-        postMaterial.SetColor("_DepthMistColor", depthMistColor);
-        postMaterial.SetFloat("_DepthMistStrength", enableVolumetrics ? depthMistStrength : 0f);
-        postMaterial.SetColor("_SideLightColor", sideLightColor);
-        postMaterial.SetFloat("_SideLightGlowStrength", enableVolumetrics ? sideLightGlowStrength : 0f);
+        postMaterial.SetVector(VolumetricSourceUvId, new Vector4(volumetricSourceViewport.x, volumetricSourceViewport.y, 0f, 0f));
+        postMaterial.SetColor(VolumetricColorId, volumetricRayColor);
+        postMaterial.SetFloat(VolumetricRayStrengthId, enableVolumetrics ? volumetricRayStrength : 0f);
+        postMaterial.SetFloat(VolumetricDecayId, volumetricDecay);
+        postMaterial.SetColor(DepthMistColorId, depthMistColor);
+        postMaterial.SetFloat(DepthMistStrengthId, enableVolumetrics ? depthMistStrength : 0f);
+        postMaterial.SetColor(SideLightColorId, sideLightColor);
+        postMaterial.SetFloat(SideLightGlowStrengthId, enableVolumetrics ? sideLightGlowStrength : 0f);
 
-        postMaterial.SetColor("_ShadowTint", shadowTint);
-        postMaterial.SetColor("_HighlightTint", highlightTint);
-        postMaterial.SetFloat("_Saturation", saturation);
-        postMaterial.SetFloat("_Contrast", contrast);
-        postMaterial.SetFloat("_VignetteStrength", vignetteStrength);
-        postMaterial.SetColor("_VignetteColor", vignetteColor);
+        postMaterial.SetColor(ShadowTintId, shadowTint);
+        postMaterial.SetColor(HighlightTintId, highlightTint);
+        postMaterial.SetFloat(SaturationId, saturation);
+        postMaterial.SetFloat(ContrastId, contrast);
+        postMaterial.SetFloat(VignetteStrengthId, vignetteStrength);
+        postMaterial.SetColor(VignetteColorId, vignetteColor);
 
         Graphics.Blit(source, destination, postMaterial);
     }

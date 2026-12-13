@@ -85,18 +85,14 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                 float3 centerCol = tex2Dlod(_MainTex, float4(uv, 0, 0)).rgb;
                 if (_DofMaxBlurPixels <= 0.05) return centerCol;
 
-                // 10 Golden-Angle Poisson taps for soft foreground bokeh blur
-                static const float2 kPoisson[10] = {
-                    float2( 0.28,  0.00),
-                    float2(-0.29,  0.34),
-                    float2( 0.05, -0.54),
-                    float2( 0.56,  0.32),
-                    float2(-0.68, -0.18),
-                    float2( 0.36, -0.68),
-                    float2(-0.24,  0.79),
-                    float2(-0.82,  0.42),
-                    float2( 0.88, -0.28),
-                    float2( 0.14,  0.96)
+                // 6 Golden-Angle Poisson taps for soft foreground bokeh blur
+                static const float2 kPoisson[6] = {
+                    float2( 0.32,  0.05),
+                    float2(-0.34,  0.40),
+                    float2( 0.06, -0.62),
+                    float2( 0.68,  0.38),
+                    float2(-0.76, -0.26),
+                    float2(-0.18,  0.86)
                 };
 
                 float scale = max(1.0, _ScreenParams.y / 1080.0);
@@ -105,13 +101,11 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                 float3 accum = centerCol * (0.25 + centerCoc);
                 float totalWeight = 0.25 + centerCoc;
 
-                for (int k = 0; k < 10; k++)
+                for (int k = 0; k < 6; k++)
                 {
                     float2 tapUv = saturate(uv + kPoisson[k] * blurStep * max(0.35, centerCoc));
                     float tapDepth = SampleEyeDepth(tapUv);
                     float tapNear = 1.0 - smoothstep(_NearFocusFull, _NearFocusStart, tapDepth);
-                    float tapFar = smoothstep(_FocusDistance + 3.0, _FocusDistance + 18.0, tapDepth) * _FarBlurStrength;
-                    float tapCoc = max(tapNear, tapFar);
 
                     // Foreground out-of-focus fruits bleed softly across sharp background silhouette edges
                     float w = max(centerCoc * 0.85, tapNear * 1.15);
@@ -132,9 +126,9 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                 float3 sum = float3(0.0, 0.0, 0.0);
                 float3 sumSq = float3(0.0, 0.0, 0.0);
 
-                for (int y = 0; y < 3; y++)
+                for (int y = 0; y < 2; y++)
                 {
-                    for (int x = 0; x < 3; x++)
+                    for (int x = 0; x < 2; x++)
                     {
                         float2 offset = float2((float)(startX + x), (float)(startY + y)) * stepUv;
                         float3 s = tex2Dlod(_MainTex, float4(saturate(uv + offset), 0, 0)).rgb;
@@ -143,7 +137,7 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                     }
                 }
 
-                const float invN = 1.0 / 9.0;
+                const float invN = 0.25;
                 meanCol = sum * invN;
                 float3 varRgb = abs(sumSq * invN - meanCol * meanCol);
                 lumVar = dot(varRgb, float3(0.299, 0.587, 0.114));
@@ -154,12 +148,17 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                 if (_VolumetricRayStrength <= 0.001) return 0.0;
 
                 float2 lightUv = _VolumetricSourceUV.xy;
-                float2 delta = (uv - lightUv) * (1.0 / 10.0) * 0.82;
+                float distFromLight = length((uv - lightUv) * float2(_ScreenParams.x / max(1.0, _ScreenParams.y), 1.0));
+                float radialMask = exp(-distFromLight * 1.45);
+                if (radialMask < 0.02) return 0.0;
+
+                float2 delta = (uv - lightUv) * (1.0 / 6.0) * 0.82;
                 float2 sampleUv = uv;
+                float stepDecay = pow(_VolumetricDecay, 10.0 / 6.0);
                 float illuminationDecay = 1.0;
                 float rays = 0.0;
 
-                for (int s = 0; s < 10; s++)
+                for (int s = 0; s < 6; s++)
                 {
                     sampleUv -= delta;
                     float d = SampleEyeDepth(sampleUv);
@@ -168,12 +167,10 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                     float3 skyLum = tex2Dlod(_MainTex, float4(saturate(sampleUv), 0, 0)).rgb;
                     float lum = dot(skyLum, float3(0.299, 0.587, 0.114));
                     rays += bgMask * (0.35 + lum * 0.65) * illuminationDecay;
-                    illuminationDecay *= _VolumetricDecay;
+                    illuminationDecay *= stepDecay;
                 }
 
-                float distFromLight = length((uv - lightUv) * float2(_ScreenParams.x / max(1.0, _ScreenParams.y), 1.0));
-                float radialMask = exp(-distFromLight * 1.45);
-                return (rays / 10.0) * radialMask;
+                return (rays / 6.0) * radialMask;
             }
 
             fixed4 frag(v2f_img i) : SV_Target
@@ -186,27 +183,30 @@ Shader "Hidden/FruitNinja/PainterlyPostProcess"
                 float centerCoc = saturate(max(nearCoc, farCoc));
 
                 // 1. Depth-of-Field foreground bokeh blur + Kuwahara painterly brush strokes
-                float3 dofCol = GatherDofSample(uv, eyeDepth, centerCoc);
-
-                float scale = max(1.0, _ScreenParams.y / 1080.0);
-                float2 stepUv = _MainTex_TexelSize.xy * (_BrushRadius * scale * 0.85);
-
-                float3 m0, m1, m2, m3;
-                float v0, v1, v2, v3;
-                EvalQuadrant(uv, stepUv, -2, -2, m0, v0);
-                EvalQuadrant(uv, stepUv,  0, -2, m1, v1);
-                EvalQuadrant(uv, stepUv, -2,  0, m2, v2);
-                EvalQuadrant(uv, stepUv,  0,  0, m3, v3);
-
-                float3 paintCol = m0;
-                float minVar = v0;
-                if (v1 < minVar) { minVar = v1; paintCol = m1; }
-                if (v2 < minVar) { minVar = v2; paintCol = m2; }
-                if (v3 < minVar) { paintCol = m3; }
+                float3 col = GatherDofSample(uv, eyeDepth, centerCoc);
 
                 // Keep blurred foreground falling pieces velvety smooth without re-sharpening edges
                 float effectivePaint = _PaintStrength * (1.0 - saturate(nearCoc * 0.85));
-                float3 col = lerp(dofCol, paintCol, effectivePaint);
+                if (effectivePaint > 0.01)
+                {
+                    float scale = max(1.0, _ScreenParams.y / 1080.0);
+                    float2 stepUv = _MainTex_TexelSize.xy * (_BrushRadius * scale * 1.15);
+
+                    float3 m0, m1, m2, m3;
+                    float v0, v1, v2, v3;
+                    EvalQuadrant(uv, stepUv, -1, -1, m0, v0);
+                    EvalQuadrant(uv, stepUv,  0, -1, m1, v1);
+                    EvalQuadrant(uv, stepUv, -1,  0, m2, v2);
+                    EvalQuadrant(uv, stepUv,  0,  0, m3, v3);
+
+                    float3 paintCol = m0;
+                    float minVar = v0;
+                    if (v1 < minVar) { minVar = v1; paintCol = m1; }
+                    if (v2 < minVar) { minVar = v2; paintCol = m2; }
+                    if (v3 < minVar) { paintCol = m3; }
+
+                    col = lerp(col, paintCol, effectivePaint);
+                }
 
                 // 2. Depth Mist & Occluded Volumetric God Rays + Side Light Bloom
                 float bgDepthMask = smoothstep(_FocusDistance - 1.5, _FocusDistance + 9.0, eyeDepth);

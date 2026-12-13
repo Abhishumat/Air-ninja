@@ -5,17 +5,26 @@ public class BombVisuals : MonoBehaviour
     [SerializeField] private Material sparkMaterial;
 
     private Transform emberTransform;
-    private Material emberMaterial;
+    private Renderer emberRenderer;
     private Light emberLight;
-    private Material bombBodyMaterial;
+    private Renderer bombBodyRenderer;
+    private MaterialPropertyBlock propBlock;
     private Transform wickTransform;
     private Vector3 wickBasePos;
     private float animPhase;
 
+    private static Shader cachedStandardShader;
+    private static Material sharedBombBodyMaterial;
+    private static Material sharedBombBodySource;
+    private static Material sharedEmberMaterial;
+
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
     private void Awake()
     {
+        propBlock = new MaterialPropertyBlock();
+
         // Replace UV-less FBX sphere mesh with UV-mapped sphere mesh so cast-iron & red emblem render crisply
         Mesh sphereMesh = FruitMeshFactory.GetMeshes(FruitKind.BombSphere).whole;
         StylizedMeshUtility.BakeSmoothOutlineNormals(sphereMesh);
@@ -31,8 +40,27 @@ public class BombVisuals : MonoBehaviour
             MeshRenderer mr = sphere.GetComponent<MeshRenderer>();
             if (mr != null)
             {
-                bombBodyMaterial = mr.material;
-                bombBodyMaterial.EnableKeyword("_EMISSION");
+                bombBodyRenderer = mr;
+                Material srcMat = mr.sharedMaterial;
+                if (srcMat != null)
+                {
+                    if (sharedBombBodyMaterial == null || sharedBombBodySource != srcMat)
+                    {
+                        if (sharedBombBodyMaterial != null)
+                        {
+                            if (Application.isPlaying) Destroy(sharedBombBodyMaterial);
+                            else DestroyImmediate(sharedBombBodyMaterial);
+                        }
+                        sharedBombBodySource = srcMat;
+                        sharedBombBodyMaterial = new Material(srcMat)
+                        {
+                            name = "BombBody_SharedRuntime",
+                            hideFlags = HideFlags.HideAndDontSave
+                        };
+                        sharedBombBodyMaterial.EnableKeyword("_EMISSION");
+                    }
+                    mr.sharedMaterial = sharedBombBodyMaterial;
+                }
             }
         }
 
@@ -68,11 +96,13 @@ public class BombVisuals : MonoBehaviour
             emberTransform.localScale = Vector3.one * s;
         }
 
-        if (emberMaterial != null)
+        if (emberRenderer != null)
         {
             Color hot = Color.Lerp(new Color(1f, 0.35f, 0.05f), new Color(1f, 0.95f, 0.45f), flicker);
-            emberMaterial.color = hot;
-            emberMaterial.SetColor(EmissionColorId, hot * (1.8f + flicker));
+            emberRenderer.GetPropertyBlock(propBlock);
+            propBlock.SetColor(ColorId, hot);
+            propBlock.SetColor(EmissionColorId, hot * (1.8f + flicker));
+            emberRenderer.SetPropertyBlock(propBlock);
         }
 
         if (emberLight != null)
@@ -80,10 +110,12 @@ public class BombVisuals : MonoBehaviour
             emberLight.intensity = Mathf.Lerp(1.0f, 2.2f, flicker);
         }
 
-        if (bombBodyMaterial != null)
+        if (bombBodyRenderer != null)
         {
             float warn = Mathf.Lerp(0.45f, 1.45f, pulse);
-            bombBodyMaterial.SetColor(EmissionColorId, new Color(warn, warn * 0.14f, warn * 0.06f, 1f));
+            bombBodyRenderer.GetPropertyBlock(propBlock);
+            propBlock.SetColor(EmissionColorId, new Color(warn, warn * 0.14f, warn * 0.06f, 1f));
+            bombBodyRenderer.SetPropertyBlock(propBlock);
         }
 
         if (wickTransform != null)
@@ -105,17 +137,32 @@ public class BombVisuals : MonoBehaviour
         emberTransform = emberGo.transform;
 
         var mr = emberGo.GetComponent<MeshRenderer>();
-        emberMaterial = new Material(Shader.Find("Standard"));
-        emberMaterial.EnableKeyword("_EMISSION");
-        emberMaterial.color = new Color(1f, 0.75f, 0.2f);
-        mr.sharedMaterial = emberMaterial;
+        if (sharedEmberMaterial == null)
+        {
+            if (cachedStandardShader == null) cachedStandardShader = Shader.Find("Standard");
+            if (cachedStandardShader != null)
+            {
+                sharedEmberMaterial = new Material(cachedStandardShader)
+                {
+                    name = "BombEmber_SharedRuntime",
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                sharedEmberMaterial.EnableKeyword("_EMISSION");
+                sharedEmberMaterial.color = new Color(1f, 0.75f, 0.2f);
+            }
+        }
+        mr.sharedMaterial = sharedEmberMaterial;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        emberRenderer = mr;
 
-        emberLight = emberGo.AddComponent<Light>();
-        emberLight.type = LightType.Point;
-        emberLight.color = new Color(1f, 0.58f, 0.15f);
-        emberLight.range = 3.6f;
-        emberLight.intensity = 1.6f;
+        if (QualitySettings.GetQualityLevel() > 1)
+        {
+            emberLight = emberGo.AddComponent<Light>();
+            emberLight.type = LightType.Point;
+            emberLight.color = new Color(1f, 0.58f, 0.15f);
+            emberLight.range = 3.6f;
+            emberLight.intensity = 1.6f;
+        }
     }
 
     private void SetupFuseSparks()
@@ -137,9 +184,10 @@ public class BombVisuals : MonoBehaviour
             new Color(1f, 0.32f, 0.04f, 1f)
         );
 
+        bool lowQuality = QualitySettings.GetQualityLevel() <= 1;
         var emission = ps.emission;
-        emission.rateOverTime = 55f;
-        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 4, 8, 0, 0.18f) });
+        emission.rateOverTime = lowQuality ? 22f : 48f;
+        emission.SetBursts(new[] { new ParticleSystem.Burst(0f, lowQuality ? (short)2 : (short)4, lowQuality ? (short)4 : (short)8, 0, 0.18f) });
 
         var shape = ps.shape;
         shape.shapeType = ParticleSystemShapeType.Sphere;

@@ -34,10 +34,16 @@ public class GameManager : MonoBehaviour
     public GameMode TimedModeValue => GameMode.Timed;
     public float TimeRemaining { get; private set; }
     public int LivesRemaining { get; private set; }
+    public bool IsMultiplayerMatch { get; private set; }
+    public bool MouseSwordEnabled { get; private set; } = true;
+    public bool LastRunWasNewBest { get; private set; }
     public Font ScoreFont => scoreText != null ? scoreText.font : null;
+
+    private const string MouseSwordPrefKey = "airninja_mouse_sword";
 
     private readonly Dictionary<string, int> playerScores = new Dictionary<string, int>();
     private readonly List<string> playerOrder = new List<string>();
+    private readonly List<string> tempPlayerIds = new List<string>();
     private readonly List<Text> extraScoreTexts = new List<Text>();
     private string bombOffenderPlayerId;
     private GameObject activeBlastVfx;
@@ -57,11 +63,34 @@ public class GameManager : MonoBehaviour
         else
         {
             Instance = this;
+            GameSettings.EnsureInitialized();
+            MouseSwordEnabled = PlayerPrefs.GetInt(MouseSwordPrefKey, 1) == 1;
+            ApplyMouseBladeSetting(false);
             if (GetComponent<DojoMenuUI>() == null)
             {
                 gameObject.AddComponent<DojoMenuUI>();
             }
         }
+    }
+
+    public void SetMouseSwordEnabled(bool enabled)
+    {
+        MouseSwordEnabled = enabled;
+        PlayerPrefs.SetInt(MouseSwordPrefKey, enabled ? 1 : 0);
+        bool gameplayActive = !IsInMenu && !IsPaused && !IsGameOver && !isEndingRound;
+        ApplyMouseBladeSetting(gameplayActive);
+
+        if (!enabled && (IsInMenu || IsMultiplayerMatch))
+        {
+            RemovePlayer("local");
+        }
+    }
+
+    private void ApplyMouseBladeSetting(bool gameplayActive)
+    {
+        if (blade == null) return;
+        blade.useMouseInput = MouseSwordEnabled;
+        blade.enabled = MouseSwordEnabled && gameplayActive;
     }
 
     private void OnDestroy()
@@ -137,13 +166,26 @@ public class GameManager : MonoBehaviour
         Time.timeScale = 1f;
 
         ClearScene();
+        PlayerBladeManager.Instance?.PruneInactivePlayers(6f);
 
-        if (blade != null) blade.enabled = false;
+        ApplyMouseBladeSetting(false);
         if (spawner != null) spawner.enabled = false;
         if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(false);
 
         score = 0;
         UpdateScoreDisplay();
+    }
+
+    public void StartSinglePlayerGame(GameMode mode)
+    {
+        IsMultiplayerMatch = false;
+        StartGame(mode);
+    }
+
+    public void StartMultiplayerGame(GameMode mode)
+    {
+        IsMultiplayerMatch = true;
+        StartGame(mode);
     }
 
     public void StartGame(GameMode mode)
@@ -166,7 +208,7 @@ public class GameManager : MonoBehaviour
         IsPaused = paused;
         Time.timeScale = paused ? 0f : 1f;
 
-        if (blade != null) blade.enabled = !paused;
+        ApplyMouseBladeSetting(!paused);
         if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(!paused);
         if (CurrentMode == GameMode.Timed && countdownStarted)
         {
@@ -195,6 +237,7 @@ public class GameManager : MonoBehaviour
         IsGameOver = false;
         isEndingRound = false;
         countdownStarted = false;
+        LastRunWasNewBest = false;
         GameOverReason = "";
         bombOffenderPlayerId = null;
 
@@ -202,8 +245,10 @@ public class GameManager : MonoBehaviour
         LivesRemaining = classicLives;
 
         ClearScene();
+        PlayerBladeManager.Instance?.PruneInactivePlayers(6f);
+        SyncRosterBeforeRound();
 
-        if (blade != null) blade.enabled = true;
+        ApplyMouseBladeSetting(true);
         if (spawner != null) spawner.enabled = true;
         if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(true);
 
@@ -212,18 +257,49 @@ public class GameManager : MonoBehaviour
         UpdateScoreDisplay();
     }
 
-    private void ClearScene()
+    private void SyncRosterBeforeRound()
     {
-        Fruit[] fruits = FindObjectsByType<Fruit>();
-        foreach (Fruit fruit in fruits)
+        playerOrder.Clear();
+        playerScores.Clear();
+
+        if (MouseSwordEnabled)
         {
-            Destroy(fruit.gameObject);
+            RegisterPlayer("local");
         }
 
-        Bomb[] bombs = FindObjectsByType<Bomb>();
-        foreach (Bomb bomb in bombs)
+        if (PlayerBladeManager.Instance != null)
         {
-            Destroy(bomb.gameObject);
+            PlayerBladeManager.Instance.GetConnectedPlayerIds(tempPlayerIds);
+            for (int i = 0; i < tempPlayerIds.Count; i++)
+            {
+                RegisterPlayer(tempPlayerIds[i]);
+            }
+        }
+    }
+
+    public void RemovePlayer(string playerId)
+    {
+        if (string.IsNullOrEmpty(playerId)) return;
+        if (IsInMenu || IsGameOver)
+        {
+            playerOrder.Remove(playerId);
+            playerScores.Remove(playerId);
+            UpdateScoreDisplay();
+        }
+    }
+
+    private void ClearScene()
+    {
+        for (int i = Fruit.ActiveFruits.Count - 1; i >= 0; i--)
+        {
+            Fruit fruit = Fruit.ActiveFruits[i];
+            if (fruit != null) Destroy(fruit.gameObject);
+        }
+
+        for (int i = Bomb.ActiveBombs.Count - 1; i >= 0; i--)
+        {
+            Bomb bomb = Bomb.ActiveBombs[i];
+            if (bomb != null) Destroy(bomb.gameObject);
         }
     }
 
@@ -255,12 +331,6 @@ public class GameManager : MonoBehaviour
         score += points;
         playerScores[playerId] += points;
         UpdateScoreDisplay();
-
-        float hiscore = PlayerPrefs.GetFloat("hiscore", 0);
-        if (score > hiscore)
-        {
-            PlayerPrefs.SetFloat("hiscore", score);
-        }
     }
 
     public void AwardCombo(int comboCount, Vector3 worldPos, string playerId = "local")
@@ -421,6 +491,11 @@ public class GameManager : MonoBehaviour
     private string GetPlayerDisplayLabel(string playerId)
     {
         if (string.IsNullOrEmpty(playerId) || playerId == "local") return "MOUSE";
+        if (PlayerBladeManager.Instance != null)
+        {
+            string customName = PlayerBladeManager.Instance.GetPlayerDisplayName(playerId);
+            if (!string.IsNullOrEmpty(customName)) return customName;
+        }
         int phoneIdx = 1;
         for (int i = 0; i < playerOrder.Count; i++)
         {
@@ -444,7 +519,20 @@ public class GameManager : MonoBehaviour
             bool isOffender = !string.IsNullOrEmpty(bombOffenderPlayerId) && id == bombOffenderPlayerId;
             if (isOffender) offenderIndex = i;
 
-            string baseLabel = id == "local" ? "MOUSE" : $"P{phoneIdx++}";
+            string baseLabel;
+            if (id == "local")
+            {
+                baseLabel = "MOUSE";
+            }
+            else
+            {
+                string customName = PlayerBladeManager.Instance != null
+                    ? PlayerBladeManager.Instance.GetPlayerDisplayName(id)
+                    : string.Empty;
+                baseLabel = !string.IsNullOrEmpty(customName) ? customName : $"P{phoneIdx}";
+                phoneIdx++;
+            }
+
             string label = isOffender ? $"{baseLabel} (BOMB)" : baseLabel;
             Color c = id == "local"
                 ? new Color(1f, 0.88f, 0.2f, 1f)
@@ -477,8 +565,8 @@ public class GameManager : MonoBehaviour
 
             if (bestIdx >= 0)
             {
-                string rawWinnerLabel = playerOrder[bestIdx] == "local" ? "MOUSE" : results[bestIdx].label;
-                winnerBanner = tie ? "IT'S A TIE!" : $"{rawWinnerLabel} WON!";
+                string winnerLabel = results[bestIdx].label;
+                winnerBanner = tie ? "IT'S A TIE!" : $"{winnerLabel} WON!";
             }
         }
     }
@@ -674,14 +762,27 @@ public class GameManager : MonoBehaviour
         CleanupBlastAndCamera();
         SliceAudioManager.StopAllAudio();
         Bomb.StopAllFuseAudio();
+        if (!IsMultiplayerMatch)
+        {
+            LastRunWasNewBest = HighScoreDatabase.RecordSinglePlayerRun(CurrentMode, score);
+        }
+        else
+        {
+            LastRunWasNewBest = false;
+        }
         IsGameOver = true;
         IsPaused = false;
         GameOverReason = reason;
         Time.timeScale = 0f;
 
-        if (blade != null) blade.enabled = false;
+        ApplyMouseBladeSetting(false);
         if (spawner != null) spawner.enabled = false;
-        if (PlayerBladeManager.Instance != null) PlayerBladeManager.Instance.SetAllBladesEnabled(false);
+        if (PlayerBladeManager.Instance != null)
+        {
+            PlayerBladeManager.Instance.SetAllBladesEnabled(false);
+            // Disconnect inactive residual phones after round ends while preserving round scores for the End Screen
+            PlayerBladeManager.Instance.PruneInactivePlayers(8f);
+        }
 
         UpdateScoreDisplay();
     }

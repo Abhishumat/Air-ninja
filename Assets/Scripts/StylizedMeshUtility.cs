@@ -9,6 +9,14 @@ public static class StylizedMeshUtility
 {
     private static readonly HashSet<Mesh> BakedMeshes = new HashSet<Mesh>();
 
+    public static void ForgetMesh(Mesh mesh)
+    {
+        if (mesh != null)
+        {
+            BakedMeshes.Remove(mesh);
+        }
+    }
+
     public static void BakeSmoothOutlineNormals(Mesh mesh)
     {
         if (mesh == null || !mesh.isReadable) return;

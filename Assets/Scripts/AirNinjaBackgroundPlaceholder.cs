@@ -55,10 +55,6 @@ public class AirNinjaBackgroundPlaceholder : MonoBehaviour
         if (backgroundImage != null)
         {
             propBlock.SetTexture(MainTexId, backgroundImage);
-            if (targetRenderer.sharedMaterial != null && targetRenderer.sharedMaterial.HasProperty(MainTexId))
-            {
-                targetRenderer.sharedMaterial.SetTexture(MainTexId, backgroundImage);
-            }
         }
         propBlock.SetColor(ColorId, tintColor);
         targetRenderer.SetPropertyBlock(propBlock);

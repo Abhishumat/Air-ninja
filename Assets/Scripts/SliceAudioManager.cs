@@ -14,6 +14,7 @@ public sealed class SliceAudioManager : MonoBehaviour
 
     private AudioSource[] pool;
     private AudioSource countdownSource;
+    private AudioSource uiClickSource;
     private int nextSourceIndex;
     private int lastStandardIndex = -1;
     private int lastSwoshIndex = -1;
@@ -102,6 +103,13 @@ public sealed class SliceAudioManager : MonoBehaviour
         countdownSource.spatialBlend = 0f;
         countdownSource.volume = 0.85f;
         countdownSource.ignoreListenerPause = true;
+
+        uiClickSource = gameObject.AddComponent<AudioSource>();
+        uiClickSource.playOnAwake = false;
+        uiClickSource.loop = false;
+        uiClickSource.spatialBlend = 0f;
+        uiClickSource.volume = 0.90f;
+        uiClickSource.ignoreListenerPause = true;
     }
 
     private void PreloadAllConfiguredClips()
@@ -251,9 +259,27 @@ public sealed class SliceAudioManager : MonoBehaviour
     public static void PlayButtonClick()
     {
         SliceAudioManager mgr = EnsureInstance();
-        if (config != null && config.buttonClick != null)
+        if (config != null && config.buttonClick != null && mgr.uiClickSource != null)
         {
-            mgr.PlayClip(config.buttonClick, 0.85f, Random.Range(0.97f, 1.04f));
+            mgr.uiClickSource.pitch = Random.Range(0.97f, 1.04f);
+            mgr.uiClickSource.PlayOneShot(config.buttonClick, 0.92f);
+        }
+    }
+
+    public static void PlayShowcaseSwipe(int propIndex)
+    {
+        SliceAudioManager mgr = EnsureInstance();
+        if (config == null) return;
+
+        if (config.spawnWhooshes != null && config.spawnWhooshes.Length > 0)
+        {
+            AudioClip c = config.spawnWhooshes[Mathf.Abs(propIndex) % config.spawnWhooshes.Length];
+            mgr.PlayClip(c, 0.52f, Random.Range(0.96f, 1.10f));
+        }
+        else if (config.standardSlices != null && config.standardSlices.Length > 0)
+        {
+            AudioClip c = config.standardSlices[Mathf.Abs(propIndex) % config.standardSlices.Length];
+            mgr.PlayClip(c, 0.50f, Random.Range(0.96f, 1.10f));
         }
     }
 

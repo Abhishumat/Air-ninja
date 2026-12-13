@@ -33,3 +33,5 @@ MonoBehaviour:
   bombFuse: {fileID: 8300000, guid: 1b84375e7938eb74babaecf4f880afa1, type: 3}
   bombExplode: {fileID: 8300000, guid: c58d346c91d35d54d93c27247fa089f9, type: 3}
   errorSound: {fileID: 8300000, guid: d3feeec93468ab84c957993b79eeebf1, type: 3}
+  buttonClick: {fileID: 8300000, guid: 295ff7b4925f22740b3f62385ae1d4cc, type: 3}
+  timerOver: {fileID: 8300000, guid: e24c65f6593d9524bba7a9d7196af3f9, type: 3}

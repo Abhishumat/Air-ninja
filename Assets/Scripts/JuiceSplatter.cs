@@ -14,6 +14,7 @@ public class JuiceSplatter : MonoBehaviour
     private float elapsed;
     private float seed;
     private float dripAmount;
+    private bool settledWetHold;
 
     private const float PopDuration = 0.08f;
     private const float WetHoldDuration = 1.6f;
@@ -50,8 +51,12 @@ public class JuiceSplatter : MonoBehaviour
         }
         else if (elapsed < PopDuration + WetHoldDuration)
         {
-            transform.localScale = targetScale;
-            ApplyProperties(baseColor, 0f);
+            if (!settledWetHold)
+            {
+                settledWetHold = true;
+                transform.localScale = targetScale;
+                ApplyProperties(baseColor, 0f);
+            }
         }
         else if (elapsed < PopDuration + WetHoldDuration + SoakDuration)
         {

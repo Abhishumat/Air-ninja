@@ -31,6 +31,7 @@ public class DojoAtmosphere : MonoBehaviour
     private static readonly int WoodWorldToLocalId = Shader.PropertyToID("_WoodWorldToLocal");
 
     private Mesh quadMesh;
+    private PhysicsMaterial backstopPhysicsMaterial;
 
     public float BackstopZ { get; private set; } = 3.65f;
 
@@ -63,13 +64,14 @@ public class DojoAtmosphere : MonoBehaviour
         BoxCollider box = wall.AddComponent<BoxCollider>();
         box.size = new Vector3(120f, 90f, 3.0f);
         box.isTrigger = false;
-        box.sharedMaterial = new PhysicsMaterial("DojoWallBounce")
+        backstopPhysicsMaterial = new PhysicsMaterial("DojoWallBounce")
         {
             bounciness = 0.52f,
             dynamicFriction = 0.2f,
             staticFriction = 0.2f,
             bounceCombine = PhysicsMaterialCombine.Maximum
         };
+        box.sharedMaterial = backstopPhysicsMaterial;
     }
 
     private static void EnsureCameraPainterlyPostProcess()
@@ -85,11 +87,6 @@ public class DojoAtmosphere : MonoBehaviour
             if (isAirNinja) fx.ApplyNightSkyPreset();
             else fx.ApplyDojoPreset();
         }
-    }
-
-    private void LateUpdate()
-    {
-        SyncWoodNormalsToSplatterShader();
     }
 
     private void ResolveBackgroundRenderer()
@@ -150,6 +147,18 @@ public class DojoAtmosphere : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (quadMesh != null)
+        {
+            if (Application.isPlaying) Destroy(quadMesh);
+            else DestroyImmediate(quadMesh);
+            quadMesh = null;
+        }
+        if (backstopPhysicsMaterial != null)
+        {
+            if (Application.isPlaying) Destroy(backstopPhysicsMaterial);
+            else DestroyImmediate(backstopPhysicsMaterial);
+            backstopPhysicsMaterial = null;
+        }
         if (Instance == this)
         {
             Instance = null;

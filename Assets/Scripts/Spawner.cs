@@ -144,8 +144,9 @@ public class Spawner : MonoBehaviour
         {
             pick = Random.Range(0, totalFruits);
             isCustom = pick >= prefabCount;
-            prefab = isCustom ? fruitPrefabs[0] : fruitPrefabs[pick];
+            prefab = isCustom ? (prefabCount > 0 ? fruitPrefabs[0] : null) : fruitPrefabs[pick];
         }
+        if (prefab == null) return;
 
         Vector3 position = PickNonOverlappingSpawnPosition();
 

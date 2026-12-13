@@ -16,15 +16,26 @@ public static class MeshSlicer
 
     private class MeshBuilder
     {
-        public readonly List<Vector3> verts = new List<Vector3>();
-        public readonly List<Vector3> normals = new List<Vector3>();
-        public readonly List<Vector2> uvs = new List<Vector2>();
-        public readonly List<List<int>> submeshes = new List<List<int>>();
+        public readonly List<Vector3> verts = new List<Vector3>(256);
+        public readonly List<Vector3> normals = new List<Vector3>(256);
+        public readonly List<Vector2> uvs = new List<Vector2>(256);
+        public readonly List<List<int>> submeshes = new List<List<int>>(4);
+
+        public void Reset()
+        {
+            verts.Clear();
+            normals.Clear();
+            uvs.Clear();
+            for (int i = 0; i < submeshes.Count; i++)
+            {
+                submeshes[i].Clear();
+            }
+        }
 
         public void EnsureSubmeshes(int count)
         {
             while (submeshes.Count < count)
-                submeshes.Add(new List<int>());
+                submeshes.Add(new List<int>(256));
         }
 
         public int AddVertex(VertexData v)
@@ -47,17 +58,18 @@ public static class MeshSlicer
             submeshes[submesh].Add(ic);
         }
 
-        public Mesh ToMesh(string name)
+        public Mesh ToMesh(string name, int activeSubmeshCount = -1)
         {
             Mesh m = new Mesh { name = name };
             if (verts.Count > 65535)
                 m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
 
+            int count = activeSubmeshCount > 0 ? Mathf.Min(activeSubmeshCount, submeshes.Count) : submeshes.Count;
             m.SetVertices(verts);
             m.SetNormals(normals);
             m.SetUVs(0, uvs);
-            m.subMeshCount = submeshes.Count;
-            for (int i = 0; i < submeshes.Count; i++)
+            m.subMeshCount = count;
+            for (int i = 0; i < count; i++)
             {
                 m.SetTriangles(submeshes[i], i, true);
             }
@@ -65,6 +77,14 @@ public static class MeshSlicer
             return m;
         }
     }
+
+    private static readonly MeshBuilder SharedTopBuilder = new MeshBuilder();
+    private static readonly MeshBuilder SharedBotBuilder = new MeshBuilder();
+    private static readonly List<(Vector3 a, Vector3 b)> SharedCapEdges = new List<(Vector3 a, Vector3 b)>(64);
+    private static readonly List<Vector3> SharedSrcVerts = new List<Vector3>(512);
+    private static readonly List<Vector3> SharedSrcNorms = new List<Vector3>(512);
+    private static readonly List<Vector2> SharedSrcUvs = new List<Vector2>(512);
+    private static readonly List<int> SharedSrcTris = new List<int>(1024);
 
     /// <summary>
     /// Extracts a single centered, normalized mesh (and its material list) from any imported OBJ/FBX GameObject.
@@ -167,26 +187,31 @@ public static class MeshSlicer
         Vector3 nrm = planeNormal.normalized;
         Plane plane = new Plane(nrm, planePoint);
 
-        var top = new MeshBuilder();
-        var bot = new MeshBuilder();
+        MeshBuilder top = SharedTopBuilder;
+        MeshBuilder bot = SharedBotBuilder;
+        top.Reset();
+        bot.Reset();
         int origSubCount = source.subMeshCount;
-        top.EnsureSubmeshes(origSubCount + 1);
-        bot.EnsureSubmeshes(origSubCount + 1);
+        int totalSubmeshes = origSubCount + 1;
+        top.EnsureSubmeshes(totalSubmeshes);
+        bot.EnsureSubmeshes(totalSubmeshes);
 
-        Vector3[] verts = source.vertices;
-        Vector3[] norms = source.normals.Length == verts.Length ? source.normals : null;
-        Vector2[] uvs = source.uv.Length == verts.Length ? source.uv : null;
+        source.GetVertices(SharedSrcVerts);
+        source.GetNormals(SharedSrcNorms);
+        source.GetUVs(0, SharedSrcUvs);
+        bool hasNorms = SharedSrcNorms.Count == SharedSrcVerts.Count;
+        bool hasUvs = SharedSrcUvs.Count == SharedSrcVerts.Count;
 
-        var capEdges = new List<(Vector3 a, Vector3 b)>();
+        SharedCapEdges.Clear();
 
         for (int sm = 0; sm < origSubCount; sm++)
         {
-            int[] tris = source.GetTriangles(sm);
-            for (int i = 0; i < tris.Length; i += 3)
+            source.GetTriangles(SharedSrcTris, sm);
+            for (int i = 0; i < SharedSrcTris.Count; i += 3)
             {
-                VertexData v0 = MakeVD(tris[i], verts, norms, uvs);
-                VertexData v1 = MakeVD(tris[i + 1], verts, norms, uvs);
-                VertexData v2 = MakeVD(tris[i + 2], verts, norms, uvs);
+                VertexData v0 = MakeVD(SharedSrcTris[i], SharedSrcVerts, hasNorms ? SharedSrcNorms : null, hasUvs ? SharedSrcUvs : null);
+                VertexData v1 = MakeVD(SharedSrcTris[i + 1], SharedSrcVerts, hasNorms ? SharedSrcNorms : null, hasUvs ? SharedSrcUvs : null);
+                VertexData v2 = MakeVD(SharedSrcTris[i + 2], SharedSrcVerts, hasNorms ? SharedSrcNorms : null, hasUvs ? SharedSrcUvs : null);
 
                 bool s0 = plane.GetDistanceToPoint(v0.pos) >= -1e-5f;
                 bool s1 = plane.GetDistanceToPoint(v1.pos) >= -1e-5f;
@@ -202,18 +227,18 @@ public static class MeshSlicer
                 }
                 else
                 {
-                    ClipTriangle(sm, plane, v0, v1, v2, s0, s1, s2, top, bot, capEdges);
+                    ClipTriangle(sm, plane, v0, v1, v2, s0, s1, s2, top, bot, SharedCapEdges);
                 }
             }
         }
 
-        BuildCap(origSubCount, nrm, planePoint, capEdges, top, bot);
+        BuildCap(origSubCount, nrm, planePoint, SharedCapEdges, top, bot);
 
-        topMesh = top.ToMesh(source.name + "_TopHalf");
-        bottomMesh = bot.ToMesh(source.name + "_BottomHalf");
+        topMesh = top.ToMesh(source.name + "_TopHalf", totalSubmeshes);
+        bottomMesh = bot.ToMesh(source.name + "_BottomHalf", totalSubmeshes);
     }
 
-    private static VertexData MakeVD(int idx, Vector3[] verts, Vector3[] norms, Vector2[] uvs)
+    private static VertexData MakeVD(int idx, List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs)
     {
         return new VertexData
         {

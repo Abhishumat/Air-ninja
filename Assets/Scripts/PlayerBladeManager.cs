@@ -37,10 +37,18 @@ public class PlayerBladeManager : MonoBehaviour
         public bool activeSwipe;
     }
 
+    public struct LobbyPlayerInfo
+    {
+        public string playerId;
+        public string displayName;
+        public Color color;
+    }
+
     private class PlayerState
     {
         public Blade blade;
         public Color color;
+        public string displayName;
         public Vector2 cursor = new Vector2(0.5f, 0.5f);
         public float lastSeenTime;
         public bool pendingBegin;
@@ -60,6 +68,14 @@ public class PlayerBladeManager : MonoBehaviour
 
     public int ConnectedPlayerCount => players.Count;
 
+    public void EnqueuePacket(string packet)
+    {
+        if (!string.IsNullOrEmpty(packet))
+        {
+            packetQueue.Enqueue(packet);
+        }
+    }
+
     public Color GetPlayerColor(string playerId)
     {
         if (!string.IsNullOrEmpty(playerId) && players.TryGetValue(playerId, out PlayerState st))
@@ -67,6 +83,42 @@ public class PlayerBladeManager : MonoBehaviour
             return st.color;
         }
         return Color.white;
+    }
+
+    public string GetPlayerDisplayName(string playerId)
+    {
+        if (!string.IsNullOrEmpty(playerId) && players.TryGetValue(playerId, out PlayerState st) && !string.IsNullOrEmpty(st.displayName))
+        {
+            return st.displayName;
+        }
+        return string.Empty;
+    }
+
+    public void GetLobbyPlayers(List<LobbyPlayerInfo> results)
+    {
+        results.Clear();
+        int idx = 1;
+        foreach (var kvp in players)
+        {
+            string fallback = $"P{idx}";
+            string name = !string.IsNullOrEmpty(kvp.Value.displayName) ? kvp.Value.displayName : fallback;
+            results.Add(new LobbyPlayerInfo
+            {
+                playerId = kvp.Key,
+                displayName = name,
+                color = kvp.Value.color
+            });
+            idx++;
+        }
+    }
+
+    public void GetConnectedPlayerIds(List<string> results)
+    {
+        results.Clear();
+        foreach (var kvp in players)
+        {
+            results.Add(kvp.Key);
+        }
     }
 
     public void GetConnectedCursors(List<PlayerCursorInfo> results, bool consumeSwipePulse = true)
@@ -118,10 +170,19 @@ public class PlayerBladeManager : MonoBehaviour
 
     private void OnEnable()
     {
-        running = true;
-        udpClient = new UdpClient(udpPort);
-        receiveThread = new Thread(ReceiveLoop) { IsBackground = true };
-        receiveThread.Start();
+        try
+        {
+            udpClient = new UdpClient(udpPort);
+            running = true;
+            receiveThread = new Thread(ReceiveLoop) { IsBackground = true };
+            receiveThread.Start();
+        }
+        catch (SocketException ex)
+        {
+            running = false;
+            udpClient = null;
+            Debug.LogWarning($"[PlayerBladeManager] Could not bind UDP port {udpPort} ({ex.Message}). Another instance may already be running.");
+        }
     }
 
     private void OnDisable()
@@ -205,99 +266,150 @@ public class PlayerBladeManager : MonoBehaviour
         CleanupTimedOutPlayers();
     }
 
+    private static ReadOnlySpan<char> NextToken(ref ReadOnlySpan<char> remaining)
+    {
+        int comma = remaining.IndexOf(',');
+        if (comma < 0)
+        {
+            ReadOnlySpan<char> token = remaining;
+            remaining = ReadOnlySpan<char>.Empty;
+            return token;
+        }
+        ReadOnlySpan<char> head = remaining.Slice(0, comma);
+        remaining = remaining.Slice(comma + 1);
+        return head;
+    }
+
     private void ProcessPacket(string packet)
     {
-        string[] parts = packet.Trim().Split(',');
-        if (parts.Length < 2) return;
+        if (string.IsNullOrEmpty(packet)) return;
+        ReadOnlySpan<char> span = packet.AsSpan().Trim();
+        ReadOnlySpan<char> cmdSpan = NextToken(ref span);
+        ReadOnlySpan<char> idSpan = NextToken(ref span);
+        if (idSpan.IsEmpty) return;
 
-        string cmd = parts[0];
-        string playerId = parts[1];
-        if (string.IsNullOrEmpty(playerId)) return;
-
+        string playerId = idSpan.ToString();
         PlayerState state = GetOrCreatePlayer(playerId);
         if (state == null) return;
 
         state.lastSeenTime = Time.unscaledTime;
         bool canDriveBlade = bladesEnabled && state.blade != null && state.blade.enabled;
 
-        switch (cmd)
+        if (cmdSpan.Equals("point", StringComparison.Ordinal))
         {
-            case "hello":
-                if (canDriveBlade) state.blade.MoveToNormalized(state.cursor);
-                break;
+            ReadOnlySpan<char> xSpan = NextToken(ref span);
+            ReadOnlySpan<char> ySpan = NextToken(ref span);
+            if (TryParseFloat(xSpan, out float px) && TryParseFloat(ySpan, out float py))
+            {
+                state.cursor = new Vector2(Mathf.Clamp01(px), Mathf.Clamp01(py));
+                state.pendingEnd = false;
+                state.pendingUpdate = canDriveBlade;
+            }
+            return;
+        }
 
-            case "point" when parts.Length >= 4:
-                if (TryParseFloat(parts[2], out float px) && TryParseFloat(parts[3], out float py))
+        if (cmdSpan.Equals("touch_move", StringComparison.Ordinal))
+        {
+            ReadOnlySpan<char> xSpan = NextToken(ref span);
+            ReadOnlySpan<char> ySpan = NextToken(ref span);
+            if (TryParseFloat(xSpan, out float mx) && TryParseFloat(ySpan, out float my))
+            {
+                state.cursor = new Vector2(Mathf.Clamp01(mx), Mathf.Clamp01(my));
+                state.pendingEnd = false;
+                state.pendingUpdate = canDriveBlade;
+            }
+            return;
+        }
+
+        if (cmdSpan.Equals("gyro", StringComparison.Ordinal))
+        {
+            ReadOnlySpan<char> yawSpan = NextToken(ref span);
+            ReadOnlySpan<char> pitchSpan = NextToken(ref span);
+            if (TryParseFloat(yawSpan, out float yawRate) && TryParseFloat(pitchSpan, out float pitchRate))
+            {
+                if (Mathf.Abs(yawRate) < gyroDeadzone) yawRate = 0f;
+                if (Mathf.Abs(pitchRate) < gyroDeadzone) pitchRate = 0f;
+
+                float speed = Mathf.Sqrt(yawRate * yawRate + pitchRate * pitchRate);
+                if (speed >= activeThreshold)
                 {
-                    state.cursor = new Vector2(Mathf.Clamp01(px), Mathf.Clamp01(py));
+                    float dt = Time.unscaledDeltaTime;
+                    state.cursor.x = Mathf.Clamp01(state.cursor.x - yawRate * gyroSensitivity * dt);
+                    state.cursor.y = Mathf.Clamp01(state.cursor.y + pitchRate * gyroSensitivity * dt);
                     state.pendingEnd = false;
                     state.pendingUpdate = canDriveBlade;
-                }
-                break;
-
-            case "gyro" when parts.Length >= 4:
-                if (TryParseFloat(parts[2], out float yawRate) &&
-                    TryParseFloat(parts[3], out float pitchRate))
-                {
-                    if (Mathf.Abs(yawRate) < gyroDeadzone) yawRate = 0f;
-                    if (Mathf.Abs(pitchRate) < gyroDeadzone) pitchRate = 0f;
-
-                    float speed = Mathf.Sqrt(yawRate * yawRate + pitchRate * pitchRate);
-
-                    if (speed >= activeThreshold)
+                    if (speed >= activeThreshold * 3.5f)
                     {
-                        float dt = Time.unscaledDeltaTime;
-                        state.cursor.x = Mathf.Clamp01(state.cursor.x - yawRate * gyroSensitivity * dt);
-                        state.cursor.y = Mathf.Clamp01(state.cursor.y + pitchRate * gyroSensitivity * dt);
-                        state.pendingEnd = false;
-                        state.pendingUpdate = canDriveBlade;
-                        if (speed >= activeThreshold * 3.5f)
-                        {
-                            state.uiSwipePulse = true;
-                        }
-                    }
-                    else if (canDriveBlade && state.blade.slicing)
-                    {
-                        state.pendingUpdate = false;
-                        state.pendingEnd = true;
+                        state.uiSwipePulse = true;
                     }
                 }
-                break;
-
-            case "touch_start" when parts.Length >= 4:
-                if (TryParseFloat(parts[2], out float sx) && TryParseFloat(parts[3], out float sy))
+                else if (canDriveBlade && state.blade.slicing)
                 {
-                    state.cursor = new Vector2(Mathf.Clamp01(sx), Mathf.Clamp01(sy));
-                    state.pendingEnd = false;
-                    state.pendingBegin = canDriveBlade;
-                    state.uiSwipePulse = true;
+                    state.pendingUpdate = false;
+                    state.pendingEnd = true;
                 }
-                break;
+            }
+            return;
+        }
 
-            case "touch_move" when parts.Length >= 4:
-                if (TryParseFloat(parts[2], out float mx) && TryParseFloat(parts[3], out float my))
-                {
-                    state.cursor = new Vector2(Mathf.Clamp01(mx), Mathf.Clamp01(my));
-                    state.pendingEnd = false;
-                    state.pendingUpdate = canDriveBlade;
-                }
-                break;
+        if (cmdSpan.Equals("ping", StringComparison.Ordinal)) return;
 
-            case "recenter":
-                state.cursor = new Vector2(0.5f, 0.5f);
-                state.pendingUpdate = false;
-                state.pendingEnd = canDriveBlade;
-                if (canDriveBlade) state.blade.MoveToNormalized(state.cursor);
-                break;
+        if (cmdSpan.Equals("touch_start", StringComparison.Ordinal))
+        {
+            ReadOnlySpan<char> xSpan = NextToken(ref span);
+            ReadOnlySpan<char> ySpan = NextToken(ref span);
+            if (TryParseFloat(xSpan, out float sx) && TryParseFloat(ySpan, out float sy))
+            {
+                state.cursor = new Vector2(Mathf.Clamp01(sx), Mathf.Clamp01(sy));
+                state.pendingEnd = false;
+                state.pendingBegin = canDriveBlade;
+                state.uiSwipePulse = true;
+            }
+            return;
+        }
 
-            case "end":
-                state.pendingUpdate = false;
-                state.pendingEnd = canDriveBlade;
-                break;
+        if (cmdSpan.Equals("end", StringComparison.Ordinal))
+        {
+            state.pendingUpdate = false;
+            state.pendingEnd = canDriveBlade;
+            return;
+        }
 
-            case "disconnect":
-                DisconnectPlayer(playerId);
-                break;
+        if (cmdSpan.Equals("recenter", StringComparison.Ordinal))
+        {
+            state.cursor = new Vector2(0.5f, 0.5f);
+            state.pendingUpdate = false;
+            state.pendingEnd = canDriveBlade;
+            if (canDriveBlade) state.blade.MoveToNormalized(state.cursor);
+            return;
+        }
+
+        if (cmdSpan.Equals("hello", StringComparison.Ordinal))
+        {
+            ReadOnlySpan<char> nameSpan = NextToken(ref span);
+            if (!nameSpan.IsEmpty)
+            {
+                string sanitized = SanitizePlayerName(nameSpan.ToString());
+                if (!string.IsNullOrEmpty(sanitized)) state.displayName = sanitized;
+            }
+            if (canDriveBlade) state.blade.MoveToNormalized(state.cursor);
+            return;
+        }
+
+        if (cmdSpan.Equals("name", StringComparison.Ordinal))
+        {
+            ReadOnlySpan<char> nameSpan = NextToken(ref span);
+            if (!nameSpan.IsEmpty)
+            {
+                string sanitized = SanitizePlayerName(nameSpan.ToString());
+                if (!string.IsNullOrEmpty(sanitized)) state.displayName = sanitized;
+            }
+            return;
+        }
+
+        if (cmdSpan.Equals("disconnect", StringComparison.Ordinal))
+        {
+            DisconnectPlayer(playerId);
         }
     }
 
@@ -310,8 +422,17 @@ public class PlayerBladeManager : MonoBehaviour
                 Destroy(st.blade.gameObject);
             }
             players.Remove(playerId);
+            GameManager.Instance?.RemovePlayer(playerId);
             Debug.Log($"[PlayerBladeManager] Player disconnected: {playerId}");
         }
+    }
+
+    private static string SanitizePlayerName(string rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName)) return string.Empty;
+        string clean = rawName.Replace(",", "").Replace("<", "").Replace(">", "").Trim();
+        if (clean.Length > 14) clean = clean.Substring(0, 14).Trim();
+        return clean.ToUpperInvariant();
     }
 
     private PlayerState GetOrCreatePlayer(string playerId)
@@ -358,6 +479,31 @@ public class PlayerBladeManager : MonoBehaviour
         return state;
     }
 
+    /// <summary>
+    /// Immediately disconnects players who have been inactive beyond <paramref name="maxIdleSeconds"/>.
+    /// </summary>
+    public int PruneInactivePlayers(float maxIdleSeconds)
+    {
+        List<string> toRemove = null;
+        float now = Time.unscaledTime;
+
+        foreach (var kvp in players)
+        {
+            if (now - kvp.Value.lastSeenTime > maxIdleSeconds)
+            {
+                toRemove ??= new List<string>();
+                toRemove.Add(kvp.Key);
+            }
+        }
+
+        if (toRemove == null) return 0;
+        for (int i = 0; i < toRemove.Count; i++)
+        {
+            DisconnectPlayer(toRemove[i]);
+        }
+        return toRemove.Count;
+    }
+
     private void CleanupTimedOutPlayers()
     {
         List<string> toRemove = null;
@@ -375,14 +521,10 @@ public class PlayerBladeManager : MonoBehaviour
         if (toRemove == null) return;
         foreach (string id in toRemove)
         {
-            if (players[id].blade != null)
-            {
-                Destroy(players[id].blade.gameObject);
-            }
-            players.Remove(id);
+            DisconnectPlayer(id);
         }
     }
 
-    private static bool TryParseFloat(string s, out float value) =>
+    private static bool TryParseFloat(ReadOnlySpan<char> s, out float value) =>
         float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
 }

@@ -8,7 +8,7 @@ public class Bomb : MonoBehaviour
     private bool triggered;
     private bool fuseActiveOnScreen;
     private Collider bombCollider;
-    private PhysicsMaterial bouncyMaterial;
+    private static PhysicsMaterial sharedBouncyMaterial;
     private AudioSource fuseAudioSource;
     private Camera cachedMainCamera;
 
@@ -103,9 +103,9 @@ public class Bomb : MonoBehaviour
 
     private void EnsureSolidBodyCollider()
     {
-        if (bouncyMaterial == null)
+        if (sharedBouncyMaterial == null)
         {
-            bouncyMaterial = new PhysicsMaterial("BombBouncy")
+            sharedBouncyMaterial = new PhysicsMaterial("BombBouncy")
             {
                 bounciness = 0.58f,
                 dynamicFriction = 0.15f,
@@ -123,7 +123,7 @@ public class Bomb : MonoBehaviour
             solidCol = body.gameObject.AddComponent<SphereCollider>();
         }
         solidCol.isTrigger = false;
-        solidCol.sharedMaterial = bouncyMaterial;
+        solidCol.sharedMaterial = sharedBouncyMaterial;
 
         MeshFilter mf = body.GetComponent<MeshFilter>();
         if (mf != null && mf.sharedMesh != null)
