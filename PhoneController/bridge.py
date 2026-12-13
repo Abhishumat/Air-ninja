@@ -33,7 +33,8 @@ def handle_http_request(connection, request):
     if request.path.startswith("/ws"):
         return None
 
-    if request.path in ("/", "/sword.html"):
+    clean_path = request.path.split("?", 1)[0].lower()
+    if clean_path in ("", "/", "/sword.html"):
         with open(HTML_FILE, "rb") as f:
             body = f.read()
         headers = Headers([

@@ -4,8 +4,8 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Text-styled Main Screen (Classic / Timed), Pause Menu, End Screen (Winner + Retry/Quit),
-/// minimal Pause Icon HUD, phone-connection indicator, and Air-Sword UI interaction.
+/// Dojo-styled Main Screen (Classic / Timed), Pause Menu, End Screen (Winner + Retry/Quit),
+/// brush-stroke Lives HUD / Timed HUD, Pause Icon HUD, phone-connection indicator, and Air-Sword UI interaction.
 /// </summary>
 public class DojoMenuUI : MonoBehaviour
 {
@@ -33,11 +33,16 @@ public class DojoMenuUI : MonoBehaviour
     private Text pauseUrlText;
     private Text pausePhoneBadgeText;
     private Image pausePhoneDot;
+    private Text pauseModeSubtitleText;
 
     private Text hudModeStatusText;
+    private Button hudPauseButton;
     private Text endReasonText;
     private Text endWinnerText;
     private Text endScoreSummaryText;
+    private Text endBestScoreText;
+    private Image endBombAccentLeft;
+    private Image endBombAccentRight;
     private bool endScreenPopulated;
 
     private Text connectToastText;
@@ -47,12 +52,33 @@ public class DojoMenuUI : MonoBehaviour
     private readonly List<Button> mainButtons = new List<Button>();
     private readonly List<Button> pauseButtons = new List<Button>();
     private readonly List<Button> endButtons = new List<Button>();
+    private readonly List<Button> hudButtons = new List<Button>();
+    private readonly List<RectTransform> responsiveMenuRoots = new List<RectTransform>();
     private readonly List<PlayerBladeManager.PlayerCursorInfo> cursorBuffer = new List<PlayerBladeManager.PlayerCursorInfo>();
     private readonly List<GameManager.PlayerResult> resultBuffer = new List<GameManager.PlayerResult>();
     private readonly Dictionary<string, RectTransform> uiCursorDots = new Dictionary<string, RectTransform>();
     private readonly Dictionary<string, Button> hoveredButtons = new Dictionary<string, Button>();
     private readonly Dictionary<string, float> hoverTimers = new Dictionary<string, float>();
     private float uiClickCooldown;
+
+    private Sprite sprTitleRibbon;
+    private Sprite sprSubtitlePlaque;
+    private Sprite sprPanel;
+    private Sprite sprButton;
+    private Sprite sprDivider;
+    private Sprite sprBackdrop;
+    private Sprite sprGlyphPlay;
+    private Sprite sprGlyphClock;
+    private Sprite sprGlyphClose;
+    private Sprite sprGlyphRestart;
+    private Sprite sprGlyphHome;
+    private Sprite sprApple;
+    private Sprite sprWatermelon;
+    private Sprite sprOrange;
+    private Sprite sprLemon;
+    private Sprite sprKiwi;
+    private Sprite sprBomb;
+    private readonly Sprite[] sprBrushX = new Sprite[3];
 
     private struct FloatingPopup
     {
@@ -70,8 +96,8 @@ public class DojoMenuUI : MonoBehaviour
     private struct HudCrossIcon
     {
         public RectTransform root;
-        public Image barA;
-        public Image barB;
+        public Image image;
+        public Outline outline;
         public Vector2 basePos;
         public float animElapsed;
         public float animDuration;
@@ -81,8 +107,7 @@ public class DojoMenuUI : MonoBehaviour
     private struct BottomDropCross
     {
         public RectTransform root;
-        public Image barA;
-        public Image barB;
+        public Image image;
         public float baseX;
         public float baseY;
         public float elapsed;
@@ -107,6 +132,11 @@ public class DojoMenuUI : MonoBehaviour
     private float timesUpElapsed;
     private float timesUpDuration;
 
+    private static readonly Color UnmissedCrossColor = new Color(0.06f, 0.04f, 0.03f, 0.94f);
+    private static readonly Color MissedCrossColor = new Color(0.98f, 0.14f, 0.10f, 1f);
+    private static readonly Color UnmissedOutlineColor = new Color(0.95f, 0.88f, 0.76f, 0.26f);
+    private static readonly Color MissedOutlineColor = new Color(0.18f, 0.02f, 0.01f, 0.94f);
+
     private void Awake()
     {
         Instance = this;
@@ -128,6 +158,7 @@ public class DojoMenuUI : MonoBehaviour
             dojoFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         }
 
+        LoadDojoSprites();
         EnsureEventSystem();
         targetCanvas = FindAnyObjectByType<Canvas>();
         if (targetCanvas == null)
@@ -147,7 +178,33 @@ public class DojoMenuUI : MonoBehaviour
         BuildEndScreen();
         BuildMinimalHudPauseIcon();
         BuildConnectToast();
+        UpdateResponsiveMenuScales();
         RefreshVisibility();
+    }
+
+    private void LoadDojoSprites()
+    {
+        sprTitleRibbon = Resources.Load<Sprite>("DojoUI/title_ribbon");
+        sprSubtitlePlaque = Resources.Load<Sprite>("DojoUI/subtitle_plaque");
+        sprPanel = Resources.Load<Sprite>("DojoUI/panel");
+        sprButton = Resources.Load<Sprite>("DojoUI/button");
+        sprDivider = Resources.Load<Sprite>("DojoUI/divider");
+        sprBackdrop = Resources.Load<Sprite>("DojoUI/backdrop");
+        sprGlyphPlay = Resources.Load<Sprite>("DojoUI/glyph_play");
+        sprGlyphClock = Resources.Load<Sprite>("DojoUI/glyph_clock");
+        sprGlyphClose = Resources.Load<Sprite>("DojoUI/glyph_close");
+        sprGlyphRestart = Resources.Load<Sprite>("DojoUI/glyph_restart");
+        sprGlyphHome = Resources.Load<Sprite>("DojoUI/glyph_home");
+        sprApple = Resources.Load<Sprite>("DojoUI/icon_apple");
+        sprWatermelon = Resources.Load<Sprite>("DojoUI/icon_watermelon");
+        sprOrange = Resources.Load<Sprite>("DojoUI/icon_orange");
+        sprLemon = Resources.Load<Sprite>("DojoUI/icon_lemon");
+        sprKiwi = Resources.Load<Sprite>("DojoUI/icon_kiwi");
+        sprBomb = Resources.Load<Sprite>("DojoUI/icon_bomb");
+
+        sprBrushX[0] = Resources.Load<Sprite>("DojoUI/brush_x_1");
+        sprBrushX[1] = Resources.Load<Sprite>("DojoUI/brush_x_2");
+        sprBrushX[2] = Resources.Load<Sprite>("DojoUI/brush_x_3");
     }
 
     private void BuildHudEffectsLayer()
@@ -216,6 +273,7 @@ public class DojoMenuUI : MonoBehaviour
             }
         }
 
+        UpdateResponsiveMenuScales();
         RefreshVisibility();
         RefreshPhoneIndicators();
         RefreshHudModeStatus();
@@ -225,6 +283,32 @@ public class DojoMenuUI : MonoBehaviour
         UpdateEndScreenSlide();
         UpdateAirSwordUiCursors();
         UpdateFloatingPopups();
+    }
+
+    private float GetResponsiveMenuScale()
+    {
+        if (targetCanvas == null) return 1f;
+        RectTransform canvasRect = targetCanvas.GetComponent<RectTransform>();
+        if (canvasRect == null) return 1f;
+
+        float availW = Mathf.Max(320f, canvasRect.rect.width - 28f);
+        float availH = Mathf.Max(240f, canvasRect.rect.height - 28f);
+        return Mathf.Min(1f, availH / 650f, availW / 1040f);
+    }
+
+    private void UpdateResponsiveMenuScales()
+    {
+        if (targetCanvas == null || responsiveMenuRoots.Count == 0) return;
+
+        float scale = GetResponsiveMenuScale();
+        Vector3 targetScale = new Vector3(scale, scale, 1f);
+
+        for (int i = 0; i < responsiveMenuRoots.Count; i++)
+        {
+            if (responsiveMenuRoots[i] == null) continue;
+            if (responsiveMenuRoots[i] == endScreenContent && endSlideAnimating) continue;
+            responsiveMenuRoots[i].localScale = targetScale;
+        }
     }
 
     public void ShowTimesUpBanner(float duration = 1.65f)
@@ -289,19 +373,21 @@ public class DojoMenuUI : MonoBehaviour
         float t = Mathf.Clamp01(endSlideElapsed / EndSlideDuration);
         float easeOut = 1f - Mathf.Pow(1f - t, 3f);
 
+        float baseScale = GetResponsiveMenuScale();
         endScreenContent.anchoredPosition = new Vector2(0f, Mathf.Lerp(-520f, 0f, easeOut));
-        endScreenContent.localScale = Vector3.one * Mathf.Lerp(0.94f, 1.0f, easeOut);
+        endScreenContent.localScale = Vector3.one * (baseScale * Mathf.Lerp(0.94f, 1.0f, easeOut));
 
         if (endScreenBackdrop != null)
         {
             Color bg = endScreenBackdrop.color;
-            bg.a = Mathf.Lerp(0f, 0.82f, easeOut);
+            bg.a = Mathf.Lerp(0f, 0.48f, easeOut);
             endScreenBackdrop.color = bg;
         }
 
         if (t >= 1f)
         {
             endSlideAnimating = false;
+            endScreenContent.localScale = Vector3.one * baseScale;
         }
     }
 
@@ -331,21 +417,34 @@ public class DojoMenuUI : MonoBehaviour
         float localX = Mathf.Clamp((vp.x - 0.5f) * size.x, -halfW + 64f, halfW - 64f);
         float localY = -halfH + 64f;
 
-        var go = new GameObject("BottomMissCross", typeof(RectTransform));
+        var go = new GameObject("BottomMissCross", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(Shadow));
         go.transform.SetParent(hudEffectsLayer != null ? hudEffectsLayer : targetCanvas.transform, false);
         RectTransform rt = go.GetComponent<RectTransform>();
         rt.anchoredPosition = new Vector2(localX, localY);
-        rt.sizeDelta = new Vector2(52f, 52f);
+        rt.sizeDelta = new Vector2(58f, 58f);
         rt.localScale = Vector3.one * 1.35f;
 
-        Color crossColor = new Color(1f, 0.24f, 0.20f, 0.85f);
-        CreateCrossIconBars(go.transform, 42f, 8f, crossColor, new Color(0.08f, 0.02f, 0.02f, 0.85f), out Image bA, out Image bB);
+        Sprite crossSprite = sprBrushX[bottomDropCrosses.Count % sprBrushX.Length];
+        if (crossSprite == null) crossSprite = sprGlyphClose;
+
+        Image img = go.GetComponent<Image>();
+        img.sprite = crossSprite;
+        img.preserveAspect = true;
+        img.color = new Color(1f, 0.24f, 0.20f, 0.85f);
+        img.raycastTarget = false;
+
+        Outline ol = go.GetComponent<Outline>();
+        ol.effectColor = new Color(0.08f, 0.02f, 0.02f, 0.85f);
+        ol.effectDistance = new Vector2(1.5f, -1.5f);
+
+        Shadow sh = go.GetComponent<Shadow>();
+        sh.effectColor = new Color(0f, 0f, 0f, 0.5f);
+        sh.effectDistance = new Vector2(3f, -3f);
 
         bottomDropCrosses.Add(new BottomDropCross
         {
             root = rt,
-            barA = bA,
-            barB = bB,
+            image = img,
             baseX = localX,
             baseY = localY,
             elapsed = 0f,
@@ -364,7 +463,7 @@ public class DojoMenuUI : MonoBehaviour
         if (screenPos.z < 0f) return;
 
         RectTransform canvasRect = targetCanvas.GetComponent<RectTransform>();
-        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPos, null, out Vector2 localPos))
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPos, GetUiEventCamera(), out Vector2 localPos))
         {
             return;
         }
@@ -470,6 +569,13 @@ public class DojoMenuUI : MonoBehaviour
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(!inMenu && !isGameOver && isPaused);
         if (hudBar != null) hudBar.SetActive(!inMenu && !isPaused && !isGameOver);
 
+        if (!inMenu && !isGameOver && isPaused && pauseModeSubtitleText != null)
+        {
+            pauseModeSubtitleText.text = GameManager.Instance.CurrentMode == GameMode.Timed
+                ? "TIMED  (60S)  DOJO"
+                : "CLASSIC  DOJO";
+        }
+
         if (isGameOver && !endScreenPopulated)
         {
             if (timesUpBannerText != null) timesUpBannerText.gameObject.SetActive(false);
@@ -483,10 +589,11 @@ public class DojoMenuUI : MonoBehaviour
 
             endSlideAnimating = true;
             endSlideElapsed = 0f;
+            float baseScale = GetResponsiveMenuScale();
             if (endScreenContent != null)
             {
                 endScreenContent.anchoredPosition = new Vector2(0f, -520f);
-                endScreenContent.localScale = Vector3.one * 0.94f;
+                endScreenContent.localScale = Vector3.one * (baseScale * 0.94f);
             }
             if (endScreenBackdrop != null)
             {
@@ -507,12 +614,29 @@ public class DojoMenuUI : MonoBehaviour
     {
         if (GameManager.Instance == null) return;
 
+        string reason = GameManager.Instance.GameOverReason;
         if (endReasonText != null)
         {
-            endReasonText.text = GameManager.Instance.GameOverReason;
+            endReasonText.text = string.IsNullOrEmpty(reason) ? "ROUND COMPLETE" : reason;
+        }
+
+        bool isBombEnd = !string.IsNullOrEmpty(reason) && reason.IndexOf("BOMB", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        if (endBombAccentLeft != null && sprBomb != null && sprLemon != null)
+        {
+            endBombAccentLeft.sprite = isBombEnd ? sprBomb : sprLemon;
+        }
+        if (endBombAccentRight != null && sprBomb != null && sprOrange != null)
+        {
+            endBombAccentRight.sprite = isBombEnd ? sprBomb : sprOrange;
         }
 
         GameManager.Instance.GetFinalResults(resultBuffer, out string winnerBanner);
+
+        int bestScore = Mathf.Max(GameManager.Instance.score, Mathf.RoundToInt(PlayerPrefs.GetFloat("hiscore", 0f)));
+        if (endBestScoreText != null)
+        {
+            endBestScoreText.text = $"BEST SCORE: {bestScore}";
+        }
 
         if (resultBuffer.Count >= 2 && !string.IsNullOrEmpty(winnerBanner))
         {
@@ -548,6 +672,7 @@ public class DojoMenuUI : MonoBehaviour
                 }
                 endScoreSummaryText.supportRichText = true;
                 endScoreSummaryText.text = sb.ToString();
+                endScoreSummaryText.rectTransform.anchoredPosition = new Vector2(0f, 40f);
             }
         }
         else
@@ -557,6 +682,7 @@ public class DojoMenuUI : MonoBehaviour
             {
                 endScoreSummaryText.supportRichText = false;
                 endScoreSummaryText.text = $"FINAL SCORE: {GameManager.Instance.score}";
+                endScoreSummaryText.rectTransform.anchoredPosition = new Vector2(0f, 66f);
             }
         }
     }
@@ -612,9 +738,6 @@ public class DojoMenuUI : MonoBehaviour
     {
         if (hudCrosses == null || hudLivesRow == null || !hudLivesRow.activeSelf) return;
 
-        Color idleCol = new Color(0.48f, 0.42f, 0.36f, 0.65f);
-        Color redCol = new Color(1f, 0.16f, 0.14f, 1f);
-
         for (int i = 0; i < hudCrosses.Length; i++)
         {
             HudCrossIcon c = hudCrosses[i];
@@ -625,8 +748,8 @@ public class DojoMenuUI : MonoBehaviour
                 c.root.anchoredPosition = c.basePos;
                 c.root.localRotation = Quaternion.identity;
                 c.root.localScale = Vector3.one * 0.85f;
-                if (c.barA != null) c.barA.color = idleCol;
-                if (c.barB != null) c.barB.color = idleCol;
+                if (c.image != null) c.image.color = UnmissedCrossColor;
+                if (c.outline != null) c.outline.effectColor = UnmissedOutlineColor;
                 hudCrosses[i] = c;
                 continue;
             }
@@ -648,17 +771,17 @@ public class DojoMenuUI : MonoBehaviour
                 c.root.localRotation = Quaternion.Euler(0f, 0f, rotZ);
                 c.root.localScale = Vector3.one * popScale;
 
-                Color flash = t < 0.20f ? Color.Lerp(Color.white, redCol, t / 0.20f) : redCol;
-                if (c.barA != null) c.barA.color = flash;
-                if (c.barB != null) c.barB.color = flash;
+                Color flash = t < 0.20f ? Color.Lerp(Color.white, MissedCrossColor, t / 0.20f) : MissedCrossColor;
+                if (c.image != null) c.image.color = flash;
+                if (c.outline != null) c.outline.effectColor = MissedOutlineColor;
             }
             else
             {
                 c.root.anchoredPosition = c.basePos;
                 c.root.localRotation = Quaternion.identity;
                 c.root.localScale = Vector3.one * 1.38f;
-                if (c.barA != null) c.barA.color = redCol;
-                if (c.barB != null) c.barB.color = redCol;
+                if (c.image != null) c.image.color = MissedCrossColor;
+                if (c.outline != null) c.outline.effectColor = MissedOutlineColor;
             }
 
             hudCrosses[i] = c;
@@ -689,8 +812,7 @@ public class DojoMenuUI : MonoBehaviour
 
             float alpha = t < 0.45f ? 0.85f : Mathf.Lerp(0.85f, 0f, (t - 0.45f) / 0.55f);
             Color col = new Color(1f, 0.24f, 0.20f, alpha);
-            if (m.barA != null) m.barA.color = col;
-            if (m.barB != null) m.barB.color = col;
+            if (m.image != null) m.image.color = col;
 
             if (m.elapsed >= m.duration)
             {
@@ -744,10 +866,10 @@ public class DojoMenuUI : MonoBehaviour
             : (phones == 1 ? "1 PHONE CONNECTED  -  SWIPE OR HOLD ON BUTTON" : $"{phones} PHONES CONNECTED  -  SWIPE OR HOLD ON BUTTON");
         Color dotColor = phones > 0
             ? new Color(0.22f, 0.95f, 0.48f, 1f)
-            : new Color(1f, 0.72f, 0.25f, 0.9f);
+            : new Color(1f, 0.68f, 0.18f, 0.95f);
         Color textColor = phones > 0
             ? new Color(0.45f, 1f, 0.65f, 1f)
-            : new Color(0.95f, 0.82f, 0.55f, 0.9f);
+            : new Color(0.95f, 0.84f, 0.58f, 0.95f);
 
         if (mainUrlText != null) mainUrlText.text = url;
         if (mainPhoneBadgeText != null) { mainPhoneBadgeText.text = badge; mainPhoneBadgeText.color = textColor; }
@@ -763,48 +885,71 @@ public class DojoMenuUI : MonoBehaviour
         if (PlayerBladeManager.Instance == null || GameManager.Instance == null || targetCanvas == null)
         {
             HideAllUiCursors();
+            hoveredButtons.Clear();
+            hoverTimers.Clear();
             return;
         }
 
         bool menuActive = GameManager.Instance.IsInMenu || GameManager.Instance.IsPaused || GameManager.Instance.IsGameOver;
-        if (!menuActive)
+        bool hudPauseActive = !menuActive && hudBar != null && hudBar.activeInHierarchy && hudButtons.Count > 0;
+
+        if (!menuActive && !hudPauseActive)
         {
             HideAllUiCursors();
+            hoveredButtons.Clear();
+            hoverTimers.Clear();
             return;
         }
 
         PlayerBladeManager.Instance.GetConnectedCursors(cursorBuffer);
-        List<Button> activeButtons = GameManager.Instance.IsInMenu
-            ? mainButtons
-            : (GameManager.Instance.IsGameOver ? endButtons : pauseButtons);
+        List<Button> activeButtons = menuActive
+            ? (GameManager.Instance.IsInMenu ? mainButtons : (GameManager.Instance.IsGameOver ? endButtons : pauseButtons))
+            : hudButtons;
 
-        for (int i = 0; i < activeButtons.Count; i++)
+        for (int i = 0; i < mainButtons.Count; i++)
         {
-            activeButtons[i].transform.localScale = Vector3.one;
+            if (mainButtons[i] != null) mainButtons[i].transform.localScale = Vector3.one;
+        }
+        for (int i = 0; i < pauseButtons.Count; i++)
+        {
+            if (pauseButtons[i] != null) pauseButtons[i].transform.localScale = Vector3.one;
+        }
+        for (int i = 0; i < endButtons.Count; i++)
+        {
+            if (endButtons[i] != null) endButtons[i].transform.localScale = Vector3.one;
+        }
+        for (int i = 0; i < hudButtons.Count; i++)
+        {
+            if (hudButtons[i] != null) hudButtons[i].transform.localScale = Vector3.one;
         }
 
         var activeIds = new HashSet<string>();
         RectTransform canvasRect = targetCanvas.GetComponent<RectTransform>();
+        Camera uiCam = GetUiEventCamera();
+        float hitPadding = hudPauseActive ? 22f : 0f;
 
         for (int i = 0; i < cursorBuffer.Count; i++)
         {
             var info = cursorBuffer[i];
-            activeIds.Add(info.playerId);
-
-            RectTransform dot = GetOrCreateUiCursor(info.playerId, info.color);
-            dot.gameObject.SetActive(true);
-            dot.SetAsLastSibling();
-
             Vector2 screenPos = new Vector2(info.normalizedPos.x * Screen.width, info.normalizedPos.y * Screen.height);
-            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPos, null, out Vector2 localPt))
+            Button hitBtn = FindButtonAtScreenPos(activeButtons, screenPos, uiCam, hitPadding);
+
+            if (menuActive || hitBtn != null)
             {
-                dot.anchoredPosition = localPt;
+                activeIds.Add(info.playerId);
+                RectTransform dot = GetOrCreateUiCursor(info.playerId, info.color);
+                dot.gameObject.SetActive(true);
+                dot.SetAsLastSibling();
+
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPos, uiCam, out Vector2 localPt))
+                {
+                    dot.anchoredPosition = localPt;
+                }
             }
 
-            Button hitBtn = FindButtonAtScreenPos(activeButtons, screenPos);
             if (hitBtn != null)
             {
-                hitBtn.transform.localScale = Vector3.one * 1.08f;
+                hitBtn.transform.localScale = Vector3.one * (hudPauseActive ? 1.12f : 1.07f);
 
                 if (hoveredButtons.TryGetValue(info.playerId, out Button prevBtn) && prevBtn == hitBtn)
                 {
@@ -817,10 +962,13 @@ public class DojoMenuUI : MonoBehaviour
                 }
 
                 bool dwellReady = hoverTimers[info.playerId] >= hoverClickSeconds;
-                if ((info.activeSwipe || dwellReady) && uiClickCooldown <= 0f)
+                // In active gameplay, require deliberate hover to pause so fast fruit swipes near the corner don't pause accidentally
+                bool canTrigger = hudPauseActive ? dwellReady : (info.activeSwipe || dwellReady);
+                if (canTrigger && uiClickCooldown <= 0f)
                 {
                     uiClickCooldown = 0.45f;
-                    hoverTimers[info.playerId] = 0f;
+                    hoveredButtons.Clear();
+                    hoverTimers.Clear();
                     hitBtn.onClick.Invoke();
                     break;
                 }
@@ -828,13 +976,13 @@ public class DojoMenuUI : MonoBehaviour
             else
             {
                 hoveredButtons.Remove(info.playerId);
-                hoverTimers[info.playerId] = 0f;
+                hoverTimers.Remove(info.playerId);
             }
         }
 
         foreach (var kvp in uiCursorDots)
         {
-            if (!activeIds.Contains(kvp.Key))
+            if (kvp.Value != null && !activeIds.Contains(kvp.Key))
             {
                 kvp.Value.gameObject.SetActive(false);
             }
@@ -849,16 +997,40 @@ public class DojoMenuUI : MonoBehaviour
         }
     }
 
-    private static Button FindButtonAtScreenPos(List<Button> buttons, Vector2 screenPos)
+    private Camera GetUiEventCamera()
+    {
+        if (targetCanvas == null || targetCanvas.renderMode == RenderMode.ScreenSpaceOverlay)
+        {
+            return null;
+        }
+        return targetCanvas.worldCamera != null ? targetCanvas.worldCamera : cachedMainCamera;
+    }
+
+    private static Button FindButtonAtScreenPos(List<Button> buttons, Vector2 screenPos, Camera uiCam, float padding = 0f)
     {
         for (int i = 0; i < buttons.Count; i++)
         {
             Button b = buttons[i];
             if (b == null || !b.gameObject.activeInHierarchy || !b.interactable) continue;
             RectTransform rt = b.GetComponent<RectTransform>();
-            if (RectTransformUtility.RectangleContainsScreenPoint(rt, screenPos, null))
+            if (padding <= 0f)
             {
-                return b;
+                if (RectTransformUtility.RectangleContainsScreenPoint(rt, screenPos, uiCam))
+                {
+                    return b;
+                }
+            }
+            else if (RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, screenPos, uiCam, out Vector2 localPt))
+            {
+                Rect padded = rt.rect;
+                padded.xMin -= padding;
+                padded.xMax += padding;
+                padded.yMin -= padding;
+                padded.yMax += padding;
+                if (padded.Contains(localPt))
+                {
+                    return b;
+                }
             }
         }
         return null;
@@ -900,143 +1072,173 @@ public class DojoMenuUI : MonoBehaviour
             ? gameSubtitleOverride
             : (isAirNinja ? "MOONLIT NIGHT  AIR-SWORD  DOJO" : "DOJO  AIR-SWORD  EDITION");
         Color titleColor = isAirNinja
-            ? new Color(0.56f, 0.90f, 1.00f, 1f)
-            : new Color(1f, 0.84f, 0.28f, 1f);
-        Color panelColor = isAirNinja
-            ? new Color(0.03f, 0.06f, 0.14f, 0.74f)
-            : new Color(0.05f, 0.03f, 0.02f, 0.72f);
+            ? new Color(0.68f, 0.94f, 1.00f, 1f)
+            : new Color(1f, 0.82f, 0.24f, 1f);
+        Color scrimColor = isAirNinja
+            ? new Color(0.02f, 0.04f, 0.10f, 0.42f)
+            : new Color(0.04f, 0.025f, 0.015f, 0.38f);
 
-        mainMenuPanel = CreateOverlayPanel("MainMenuPanel", panelColor);
+        mainMenuPanel = CreateOverlayPanel("MainMenuPanel", scrimColor);
+        Transform content = CreateResponsiveMenuRoot(mainMenuPanel.transform, "MainMenuContent");
 
+        // Spacious decorative original fruit icons around the perimeter
+        CreateDecorativeIcon("FruitApple", content, sprApple, new Vector2(-435f, 212f), new Vector2(96f, 96f), 12f);
+        CreateDecorativeIcon("FruitWatermelon", content, sprWatermelon, new Vector2(435f, 224f), new Vector2(106f, 106f), -14f);
+        CreateDecorativeIcon("FruitOrange", content, sprOrange, new Vector2(-425f, -132f), new Vector2(92f, 92f), -10f);
+        CreateDecorativeIcon("FruitLemon", content, sprLemon, new Vector2(425f, -132f), new Vector2(92f, 92f), 10f);
+
+        // Red faceted title ribbon banner
+        CreateTitleRibbon("TitleBanner", content, resolvedTitle, titleColor, new Vector2(0f, 224f), new Vector2(780f, 214f), 74);
+
+        // Wooden/gold subtitle plaque
+        CreateSubtitlePlaque("SubtitlePlaque", content, resolvedSubtitle, new Vector2(0f, 120f), new Vector2(440f, 52f), 21);
+
+        // Dark beveled Air Sword URL plaque
+        RectTransform urlCard = CreateDojoPanel("AirSwordCard", content, new Vector2(0f, -2f), new Vector2(820f, 148f));
         CreateStyledText(
-            "Title", mainMenuPanel.transform, resolvedTitle,
-            92, new Vector2(0f, 205f), new Vector2(900f, 120f),
-            titleColor, TextAnchor.MiddleCenter
-        );
-
-        CreateStyledText(
-            "Subtitle", mainMenuPanel.transform, resolvedSubtitle,
-            28, new Vector2(0f, 135f), new Vector2(700f, 48f),
-            new Color(0.95f, 0.88f, 0.74f, 0.9f), TextAnchor.MiddleCenter
-        );
-
-        CreateStyledText(
-            "AirSwordHeader", mainMenuPanel.transform, "OPEN THIS URL ON YOUR PHONE FOR AIR SWORD:",
-            22, new Vector2(0f, 56f), new Vector2(920f, 36f),
-            new Color(0.75f, 0.90f, 1f, 0.95f), TextAnchor.MiddleCenter
+            "AirSwordHeader", urlCard, "OPEN THIS URL ON YOUR PHONE FOR AIR SWORD:",
+            18, new Vector2(0f, 40f), new Vector2(760f, 30f),
+            new Color(0.95f, 0.90f, 0.80f, 0.96f), TextAnchor.MiddleCenter
         );
 
         mainUrlText = CreateStyledText(
-            "AirSwordURL", mainMenuPanel.transform, "https://...",
-            34, new Vector2(0f, 14f), new Vector2(980f, 52f),
-            new Color(0.38f, 0.95f, 1f, 1f), TextAnchor.MiddleCenter
+            "AirSwordURL", urlCard, "https://...",
+            30, new Vector2(0f, 3f), new Vector2(790f, 46f),
+            new Color(0.32f, 0.86f, 1f, 1f), TextAnchor.MiddleCenter
         );
+        mainUrlText.resizeTextForBestFit = true;
+        mainUrlText.resizeTextMinSize = 14;
+        mainUrlText.resizeTextMaxSize = 30;
 
-        CreatePhoneStatusRow(mainMenuPanel.transform, new Vector2(0f, -30f), out mainPhoneDot, out mainPhoneBadgeText);
+        CreatePhoneStatusRow(urlCard, new Vector2(0f, -38f), out mainPhoneDot, out mainPhoneBadgeText);
 
-        mainButtons.Add(CreateTextButton(
-            "ClassicButton", mainMenuPanel.transform, "CLASSIC",
-            new Vector2(-155f, -120f), new Vector2(260f, 64f),
-            new Color(0.82f, 0.24f, 0.16f, 0.95f), 34, OnClassicClicked
+        // Generously spaced mode buttons
+        mainButtons.Add(CreateDojoButton(
+            "ClassicButton", content, "CLASSIC", sprGlyphPlay,
+            new Vector2(-185f, -142f), new Vector2(300f, 76f),
+            new Color(0.86f, 0.22f, 0.18f, 1f), 30, OnClassicClicked
         ));
 
-        mainButtons.Add(CreateTextButton(
-            "TimedButton", mainMenuPanel.transform, "TIMED (60s)",
-            new Vector2(155f, -120f), new Vector2(260f, 64f),
-            new Color(0.18f, 0.54f, 0.76f, 0.95f), 32, OnTimedClicked
+        mainButtons.Add(CreateDojoButton(
+            "TimedButton", content, "TIMED (60S)", sprGlyphClock,
+            new Vector2(185f, -142f), new Vector2(300f, 76f),
+            new Color(0.16f, 0.52f, 0.86f, 1f), 28, OnTimedClicked
         ));
 
-        mainButtons.Add(CreateTextButton(
-            "QuitButton", mainMenuPanel.transform, "QUIT",
-            new Vector2(0f, -205f), new Vector2(220f, 50f),
-            new Color(0.22f, 0.18f, 0.16f, 0.9f), 26, OnQuitClicked
+        mainButtons.Add(CreateDojoButton(
+            "QuitButton", content, "QUIT", sprGlyphClose,
+            new Vector2(0f, -250f), new Vector2(236f, 60f),
+            new Color(0.38f, 0.33f, 0.44f, 1f), 24, OnQuitClicked
         ));
     }
 
     private void BuildPauseMenu()
     {
-        pauseMenuPanel = CreateOverlayPanel("PauseMenuPanel", new Color(0.04f, 0.02f, 0.02f, 0.78f));
+        pauseMenuPanel = CreateOverlayPanel("PauseMenuPanel", new Color(0.03f, 0.02f, 0.015f, 0.45f));
+        Transform content = CreateResponsiveMenuRoot(pauseMenuPanel.transform, "PauseMenuContent");
+
+        CreateDecorativeIcon("PauseApple", content, sprApple, new Vector2(-430f, 188f), new Vector2(88f, 88f), 10f);
+        CreateDecorativeIcon("PauseWatermelon", content, sprWatermelon, new Vector2(430f, 206f), new Vector2(96f, 96f), -12f);
+        CreateDecorativeIcon("PauseKiwi", content, sprKiwi, new Vector2(-435f, -128f), new Vector2(84f, 84f), -10f);
+        CreateDecorativeIcon("PauseOrange", content, sprOrange, new Vector2(435f, -128f), new Vector2(86f, 86f), 12f);
+
+        CreateTitleRibbon("PauseBanner", content, "PAUSED", new Color(1f, 0.82f, 0.24f, 1f),
+            new Vector2(0f, 228f), new Vector2(700f, 192f), 70);
+
+        pauseModeSubtitleText = CreateSubtitlePlaque("PauseModePlaque", content, "CLASSIC  DOJO",
+            new Vector2(0f, 126f), new Vector2(360f, 50f), 20);
+
+        RectTransform pauseCard = CreateDojoPanel("PauseCard", content, new Vector2(0f, -84f), new Vector2(760f, 336f));
 
         CreateStyledText(
-            "PauseTitle", pauseMenuPanel.transform, "PAUSED",
-            76, new Vector2(0f, 185f), new Vector2(600f, 100f),
-            new Color(1f, 0.84f, 0.28f, 1f), TextAnchor.MiddleCenter
+            "PauseAirSwordHeader", pauseCard, "AIR SWORD CONNECTION",
+            16, new Vector2(0f, 124f), new Vector2(680f, 26f),
+            new Color(0.88f, 0.80f, 0.66f, 0.92f), TextAnchor.MiddleCenter
         );
 
         pauseUrlText = CreateStyledText(
-            "PauseAirSwordURL", pauseMenuPanel.transform, "https://...",
-            26, new Vector2(0f, 96f), new Vector2(920f, 40f),
-            new Color(0.38f, 0.95f, 1f, 1f), TextAnchor.MiddleCenter
+            "PauseAirSwordURL", pauseCard, "https://...",
+            25, new Vector2(0f, 92f), new Vector2(720f, 38f),
+            new Color(0.32f, 0.86f, 1f, 1f), TextAnchor.MiddleCenter
         );
+        pauseUrlText.resizeTextForBestFit = true;
+        pauseUrlText.resizeTextMinSize = 14;
+        pauseUrlText.resizeTextMaxSize = 25;
 
-        CreatePhoneStatusRow(pauseMenuPanel.transform, new Vector2(0f, 56f), out pausePhoneDot, out pausePhoneBadgeText);
+        CreatePhoneStatusRow(pauseCard, new Vector2(0f, 52f), out pausePhoneDot, out pausePhoneBadgeText);
+        CreateDivider(pauseCard, new Vector2(0f, 24f), new Vector2(620f, 14f));
 
-        pauseButtons.Add(CreateTextButton(
-            "ResumeButton", pauseMenuPanel.transform, "RESUME",
-            new Vector2(0f, -20f), new Vector2(280f, 56f),
-            new Color(0.22f, 0.58f, 0.28f, 0.95f), 32, OnResumeClicked
+        pauseButtons.Add(CreateDojoButton(
+            "ResumeButton", pauseCard, "RESUME", sprGlyphPlay,
+            new Vector2(0f, -34f), new Vector2(320f, 68f),
+            new Color(0.20f, 0.66f, 0.30f, 1f), 30, OnResumeClicked
         ));
 
-        pauseButtons.Add(CreateTextButton(
-            "RestartButton", pauseMenuPanel.transform, "RESTART",
-            new Vector2(0f, -92f), new Vector2(280f, 52f),
-            new Color(0.72f, 0.44f, 0.14f, 0.95f), 28, OnRestartClicked
+        pauseButtons.Add(CreateDojoButton(
+            "RestartButton", pauseCard, "RESTART", sprGlyphRestart,
+            new Vector2(-170f, -114f), new Vector2(280f, 58f),
+            new Color(0.84f, 0.46f, 0.14f, 1f), 25, OnRestartClicked
         ));
 
-        pauseButtons.Add(CreateTextButton(
-            "MainMenuButton", pauseMenuPanel.transform, "MAIN MENU",
-            new Vector2(0f, -162f), new Vector2(280f, 52f),
-            new Color(0.30f, 0.20f, 0.18f, 0.95f), 26, OnMainMenuClicked
+        pauseButtons.Add(CreateDojoButton(
+            "MainMenuButton", pauseCard, "MAIN MENU", sprGlyphHome,
+            new Vector2(170f, -114f), new Vector2(280f, 58f),
+            new Color(0.38f, 0.33f, 0.44f, 1f), 24, OnMainMenuClicked
         ));
     }
 
     private void BuildEndScreen()
     {
-        endScreenPanel = CreateOverlayPanel("EndScreenPanel", new Color(0.04f, 0.02f, 0.02f, 0.82f));
+        endScreenPanel = CreateOverlayPanel("EndScreenPanel", new Color(0.03f, 0.02f, 0.015f, 0.48f));
         endScreenBackdrop = endScreenPanel.GetComponent<Image>();
 
-        var contentGo = new GameObject("EndScreenContent", typeof(RectTransform));
-        contentGo.transform.SetParent(endScreenPanel.transform, false);
-        endScreenContent = contentGo.GetComponent<RectTransform>();
-        endScreenContent.anchorMin = Vector2.zero;
-        endScreenContent.anchorMax = Vector2.one;
-        endScreenContent.offsetMin = Vector2.zero;
-        endScreenContent.offsetMax = Vector2.zero;
+        Transform content = CreateResponsiveMenuRoot(endScreenPanel.transform, "EndScreenContent");
+        endScreenContent = content as RectTransform;
 
-        CreateStyledText(
-            "EndTitle", endScreenContent, "GAME OVER",
-            82, new Vector2(0f, 200f), new Vector2(760f, 105f),
-            new Color(1f, 0.84f, 0.28f, 1f), TextAnchor.MiddleCenter
-        );
+        CreateDecorativeIcon("EndApple", content, sprApple, new Vector2(-430f, 188f), new Vector2(88f, 88f), 10f);
+        CreateDecorativeIcon("EndWatermelon", content, sprWatermelon, new Vector2(430f, 206f), new Vector2(96f, 96f), -12f);
+        endBombAccentLeft = CreateDecorativeIcon("EndLeftAccent", content, sprLemon, new Vector2(-435f, -128f), new Vector2(86f, 86f), -10f);
+        endBombAccentRight = CreateDecorativeIcon("EndRightAccent", content, sprOrange, new Vector2(435f, -128f), new Vector2(86f, 86f), 12f);
 
-        endReasonText = CreateStyledText(
-            "EndReason", endScreenContent, "",
-            26, new Vector2(0f, 132f), new Vector2(700f, 40f),
-            new Color(0.95f, 0.72f, 0.58f, 0.95f), TextAnchor.MiddleCenter
-        );
+        CreateTitleRibbon("EndBanner", content, "GAME OVER", new Color(1f, 0.82f, 0.24f, 1f),
+            new Vector2(0f, 228f), new Vector2(740f, 203f), 72);
+
+        endReasonText = CreateSubtitlePlaque("EndReasonPlaque", content, "ROUND COMPLETE",
+            new Vector2(0f, 126f), new Vector2(410f, 52f), 21);
+        endReasonText.color = new Color(1f, 0.82f, 0.70f, 1f);
+
+        RectTransform endCard = CreateDojoPanel("EndCard", content, new Vector2(0f, -82f), new Vector2(780f, 326f));
 
         endWinnerText = CreateStyledText(
-            "EndWinner", endScreenContent, "P1 WON!",
-            56, new Vector2(0f, 64f), new Vector2(760f, 76f),
-            new Color(0.38f, 0.95f, 1f, 1f), TextAnchor.MiddleCenter
+            "EndWinner", endCard, "P1 WON!",
+            46, new Vector2(0f, 96f), new Vector2(700f, 64f),
+            new Color(0.32f, 0.86f, 1f, 1f), TextAnchor.MiddleCenter
         );
 
         endScoreSummaryText = CreateStyledText(
-            "EndScores", endScreenContent, "FINAL SCORE: 0",
-            36, new Vector2(0f, -8f), new Vector2(920f, 56f),
+            "EndScores", endCard, "FINAL SCORE: 0",
+            38, new Vector2(0f, 66f), new Vector2(720f, 54f),
             new Color(1f, 0.96f, 0.86f, 1f), TextAnchor.MiddleCenter
         );
 
-        endButtons.Add(CreateTextButton(
-            "RetryButton", endScreenContent, "RETRY",
-            new Vector2(-145f, -110f), new Vector2(250f, 60f),
-            new Color(0.22f, 0.58f, 0.28f, 0.95f), 32, OnRestartClicked
+        endBestScoreText = CreateStyledText(
+            "EndBestScore", endCard, "BEST SCORE: 0",
+            22, new Vector2(0f, 8f), new Vector2(540f, 36f),
+            new Color(0.96f, 0.80f, 0.34f, 1f), TextAnchor.MiddleCenter
+        );
+
+        CreateDivider(endCard, new Vector2(0f, -30f), new Vector2(620f, 14f));
+
+        endButtons.Add(CreateDojoButton(
+            "RetryButton", endCard, "RETRY", sprGlyphRestart,
+            new Vector2(-165f, -96f), new Vector2(288f, 70f),
+            new Color(0.20f, 0.66f, 0.30f, 1f), 30, OnRestartClicked
         ));
 
-        endButtons.Add(CreateTextButton(
-            "EndQuitButton", endScreenContent, "QUIT",
-            new Vector2(145f, -110f), new Vector2(250f, 60f),
-            new Color(0.68f, 0.20f, 0.16f, 0.95f), 32, OnMainMenuClicked
+        endButtons.Add(CreateDojoButton(
+            "EndQuitButton", endCard, "QUIT", sprGlyphHome,
+            new Vector2(165f, -96f), new Vector2(288f, 70f),
+            new Color(0.84f, 0.22f, 0.18f, 1f), 30, OnMainMenuClicked
         ));
     }
 
@@ -1051,7 +1253,7 @@ public class DojoMenuUI : MonoBehaviour
         rt.offsetMin = Vector2.zero;
         rt.offsetMax = Vector2.zero;
 
-        // Top-center Timer (Timed mode) + Clean Vector Crosses (Classic mode)
+        // Top-center mode indicator (Timer in Timed mode)
         hudModeStatusText = CreateStyledText(
             "HudModeStatus", hudBar.transform, "",
             38, Vector2.zero, new Vector2(360f, 52f),
@@ -1063,28 +1265,43 @@ public class DojoMenuUI : MonoBehaviour
         modeRt.pivot = new Vector2(0.5f, 1f);
         modeRt.anchoredPosition = new Vector2(0f, -18f);
 
+        // Top-center 3 calligraphic brush-stroke X's with classic animation effects
         BuildHudCrossesRow();
 
-        var btnGo = new GameObject("HudPauseIconButton", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Outline));
+        // Top-right dojo-framed Pause button
+        var btnGo = new GameObject("HudPauseIconButton", typeof(RectTransform), typeof(Image), typeof(Button));
         btnGo.transform.SetParent(hudBar.transform, false);
 
         RectTransform btnRt = btnGo.GetComponent<RectTransform>();
         btnRt.anchorMin = new Vector2(1f, 1f);
         btnRt.anchorMax = new Vector2(1f, 1f);
         btnRt.pivot = new Vector2(1f, 1f);
-        btnRt.anchoredPosition = new Vector2(-22f, -22f);
-        btnRt.sizeDelta = new Vector2(48f, 48f);
+        btnRt.anchoredPosition = new Vector2(-22f, -20f);
+        btnRt.sizeDelta = new Vector2(54f, 54f);
 
         Image bg = btnGo.GetComponent<Image>();
-        bg.color = new Color(0.10f, 0.06f, 0.04f, 0.58f);
-
-        Outline border = btnGo.GetComponent<Outline>();
-        border.effectColor = new Color(1f, 0.84f, 0.35f, 0.65f);
-        border.effectDistance = new Vector2(1.5f, -1.5f);
+        if (sprPanel != null)
+        {
+            bg.sprite = sprPanel;
+            bg.type = Image.Type.Sliced;
+            bg.color = Color.white;
+        }
+        else
+        {
+            bg.color = new Color(0.14f, 0.09f, 0.06f, 0.85f);
+        }
 
         Button btn = btnGo.GetComponent<Button>();
+        ColorBlock cb = btn.colors;
+        cb.normalColor = Color.white;
+        cb.highlightedColor = new Color(1.12f, 1.12f, 1.12f, 1f);
+        cb.pressedColor = new Color(0.84f, 0.84f, 0.84f, 1f);
+        btn.colors = cb;
         btn.onClick.AddListener(SliceAudioManager.PlayButtonClick);
         btn.onClick.AddListener(OnPauseClicked);
+
+        hudPauseButton = btn;
+        hudButtons.Add(btn);
 
         CreatePauseBar(btnGo.transform, -7f);
         CreatePauseBar(btnGo.transform, 7f);
@@ -1092,71 +1309,53 @@ public class DojoMenuUI : MonoBehaviour
 
     private void BuildHudCrossesRow()
     {
-        hudLivesRow = new GameObject("HudLivesRow", typeof(RectTransform));
+        hudLivesRow = new GameObject("HudClassicCrosses", typeof(RectTransform));
         hudLivesRow.transform.SetParent(hudBar.transform, false);
 
         RectTransform rowRt = hudLivesRow.GetComponent<RectTransform>();
         rowRt.anchorMin = new Vector2(0.5f, 1f);
         rowRt.anchorMax = new Vector2(0.5f, 1f);
         rowRt.pivot = new Vector2(0.5f, 1f);
-        rowRt.anchoredPosition = new Vector2(0f, -38f);
-        rowRt.sizeDelta = new Vector2(220f, 56f);
+        rowRt.anchoredPosition = new Vector2(0f, -14f);
+        rowRt.sizeDelta = new Vector2(230f, 58f);
 
         hudCrosses = new HudCrossIcon[3];
-        const float spacing = 54f;
+        float[] xOffsets = { -70f, 0f, 70f };
         for (int i = 0; i < 3; i++)
         {
-            var crossGo = new GameObject($"LifeCross_{i}", typeof(RectTransform));
-            crossGo.transform.SetParent(hudLivesRow.transform, false);
-            RectTransform rt = crossGo.GetComponent<RectTransform>();
-            Vector2 basePos = new Vector2((i - 1) * spacing, 0f);
-            rt.anchoredPosition = basePos;
-            rt.sizeDelta = new Vector2(40f, 40f);
+            var xGo = new GameObject($"BrushCross_{i}", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(Shadow));
+            xGo.transform.SetParent(hudLivesRow.transform, false);
 
-            CreateCrossIconBars(
-                crossGo.transform, 32f, 6.5f,
-                new Color(0.48f, 0.42f, 0.36f, 0.65f),
-                new Color(0.06f, 0.03f, 0.02f, 0.92f),
-                out Image bA, out Image bB
-            );
+            RectTransform xRt = xGo.GetComponent<RectTransform>();
+            Vector2 basePos = new Vector2(xOffsets[i], 0f);
+            xRt.anchoredPosition = basePos;
+            xRt.sizeDelta = new Vector2(56f, 56f);
+
+            Image xImg = xGo.GetComponent<Image>();
+            xImg.sprite = sprBrushX[i] != null ? sprBrushX[i] : sprGlyphClose;
+            xImg.preserveAspect = true;
+            xImg.color = UnmissedCrossColor;
+            xImg.raycastTarget = false;
+
+            Outline xOutline = xGo.GetComponent<Outline>();
+            xOutline.effectColor = UnmissedOutlineColor;
+            xOutline.effectDistance = new Vector2(1.4f, -1.4f);
+
+            Shadow xShadow = xGo.GetComponent<Shadow>();
+            xShadow.effectColor = new Color(0f, 0f, 0f, 0.55f);
+            xShadow.effectDistance = new Vector2(3f, -3f);
 
             hudCrosses[i] = new HudCrossIcon
             {
-                root = rt,
-                barA = bA,
-                barB = bB,
+                root = xRt,
+                image = xImg,
+                outline = xOutline,
                 basePos = basePos,
                 animElapsed = 0f,
                 animDuration = 0f,
                 wasMissed = false
             };
         }
-    }
-
-    private static void CreateCrossIconBars(Transform parent, float length, float thickness, Color fillColor,
-        Color outlineColor, out Image barA, out Image barB)
-    {
-        barA = CreateCrossArm(parent, "ArmA", 45f, length, thickness, fillColor, outlineColor);
-        barB = CreateCrossArm(parent, "ArmB", -45f, length, thickness, fillColor, outlineColor);
-    }
-
-    private static Image CreateCrossArm(Transform parent, string name, float zRot, float length, float thickness,
-        Color fillColor, Color outlineColor)
-    {
-        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Outline));
-        go.transform.SetParent(parent, false);
-        RectTransform rt = go.GetComponent<RectTransform>();
-        rt.sizeDelta = new Vector2(length, thickness);
-        rt.localRotation = Quaternion.Euler(0f, 0f, zRot);
-
-        Image img = go.GetComponent<Image>();
-        img.color = fillColor;
-        img.raycastTarget = false;
-
-        Outline outline = go.GetComponent<Outline>();
-        outline.effectColor = outlineColor;
-        outline.effectDistance = new Vector2(1.5f, -1.5f);
-        return img;
     }
 
     private static void CreatePauseBar(Transform parent, float xOffset)
@@ -1168,7 +1367,7 @@ public class DojoMenuUI : MonoBehaviour
         rt.sizeDelta = new Vector2(6f, 22f);
 
         Image img = bar.GetComponent<Image>();
-        img.color = new Color(1f, 0.94f, 0.80f, 0.95f);
+        img.color = new Color(1f, 0.94f, 0.80f, 0.96f);
         img.raycastTarget = false;
     }
 
@@ -1183,8 +1382,148 @@ public class DojoMenuUI : MonoBehaviour
         rt.anchorMin = new Vector2(0.5f, 1f);
         rt.anchorMax = new Vector2(0.5f, 1f);
         rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, -68f);
+        rt.anchoredPosition = new Vector2(0f, -74f);
         connectToastText.gameObject.SetActive(false);
+    }
+
+    private Transform CreateResponsiveMenuRoot(Transform parent, string name)
+    {
+        var root = new GameObject(name, typeof(RectTransform));
+        root.transform.SetParent(parent, false);
+        RectTransform rt = root.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = Vector2.zero;
+        rt.sizeDelta = new Vector2(1020f, 680f);
+        responsiveMenuRoots.Add(rt);
+        return root.transform;
+    }
+
+    private Image CreateDecorativeIcon(string name, Transform parent, Sprite sprite, Vector2 pos, Vector2 size, float zRot, Color? tint = null)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.anchoredPosition = pos;
+        rt.sizeDelta = size;
+        rt.localRotation = Quaternion.Euler(0f, 0f, zRot);
+
+        Image img = go.GetComponent<Image>();
+        img.sprite = sprite;
+        img.preserveAspect = true;
+        img.color = tint ?? Color.white;
+        img.raycastTarget = false;
+        if (sprite == null) img.enabled = false;
+        return img;
+    }
+
+    private void CreateTitleRibbon(string name, Transform parent, string titleText, Color textColor,
+        Vector2 anchoredPos, Vector2 size, int fontSize)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = size;
+
+        Image img = go.GetComponent<Image>();
+        if (sprTitleRibbon != null)
+        {
+            img.sprite = sprTitleRibbon;
+            img.type = Image.Type.Simple;
+            img.color = Color.white;
+        }
+        else
+        {
+            img.color = new Color(0.75f, 0.16f, 0.14f, 0.95f);
+        }
+        img.raycastTarget = false;
+
+        // Title sits slightly above sprite center because the ribbon banner body sits above its bottom fold tails
+        CreateStyledText(
+            "TitleText", go.transform, titleText,
+            fontSize, new Vector2(0f, size.y * 0.09f), new Vector2(size.x * 0.74f, size.y * 0.65f),
+            textColor, TextAnchor.MiddleCenter
+        );
+    }
+
+    private Text CreateSubtitlePlaque(string name, Transform parent, string label, Vector2 anchoredPos, Vector2 size, int fontSize)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = size;
+
+        Image img = go.GetComponent<Image>();
+        if (sprSubtitlePlaque != null)
+        {
+            img.sprite = sprSubtitlePlaque;
+            img.type = Image.Type.Sliced;
+            img.color = Color.white;
+        }
+        else
+        {
+            img.color = new Color(0.36f, 0.22f, 0.10f, 0.95f);
+        }
+        img.raycastTarget = false;
+
+        return CreateStyledText(
+            "PlaqueText", go.transform, label,
+            fontSize, new Vector2(0f, 1f), new Vector2(size.x - 32f, size.y - 8f),
+            new Color(0.98f, 0.91f, 0.76f, 1f), TextAnchor.MiddleCenter
+        );
+    }
+
+    private RectTransform CreateDojoPanel(string name, Transform parent, Vector2 anchoredPos, Vector2 size)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = size;
+
+        Image img = go.GetComponent<Image>();
+        if (sprPanel != null)
+        {
+            img.sprite = sprPanel;
+            img.type = Image.Type.Sliced;
+            img.color = Color.white;
+        }
+        else
+        {
+            img.color = new Color(0.14f, 0.10f, 0.08f, 0.92f);
+        }
+        img.raycastTarget = false;
+
+        return rt;
+    }
+
+    private void CreateDivider(Transform parent, Vector2 anchoredPos, Vector2 size)
+    {
+        var go = new GameObject("Divider", typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = size;
+
+        Image img = go.GetComponent<Image>();
+        if (sprDivider != null)
+        {
+            img.sprite = sprDivider;
+            img.color = Color.white;
+        }
+        else
+        {
+            img.color = new Color(0.86f, 0.68f, 0.28f, 0.75f);
+        }
+        img.raycastTarget = false;
     }
 
     private void CreatePhoneStatusRow(Transform parent, Vector2 anchoredPos, out Image dotImg, out Text statusTxt)
@@ -1193,20 +1532,20 @@ public class DojoMenuUI : MonoBehaviour
         row.transform.SetParent(parent, false);
         RectTransform rt = row.GetComponent<RectTransform>();
         rt.anchoredPosition = anchoredPos;
-        rt.sizeDelta = new Vector2(780f, 32f);
+        rt.sizeDelta = new Vector2(720f, 30f);
 
         var dotGo = new GameObject("Dot", typeof(RectTransform), typeof(Image));
         dotGo.transform.SetParent(row.transform, false);
         RectTransform dotRt = dotGo.GetComponent<RectTransform>();
-        dotRt.anchoredPosition = new Vector2(-280f, 0f);
+        dotRt.anchoredPosition = new Vector2(-264f, 0f);
         dotRt.sizeDelta = new Vector2(14f, 14f);
         dotImg = dotGo.GetComponent<Image>();
         dotImg.raycastTarget = false;
 
         statusTxt = CreateStyledText(
             "StatusText", row.transform, "WAITING FOR PHONE...",
-            18, new Vector2(16f, 0f), new Vector2(720f, 32f),
-            new Color(0.95f, 0.82f, 0.55f, 0.9f), TextAnchor.MiddleCenter
+            16, new Vector2(14f, 0f), new Vector2(660f, 28f),
+            new Color(0.95f, 0.84f, 0.58f, 0.95f), TextAnchor.MiddleCenter
         );
     }
 
@@ -1223,6 +1562,23 @@ public class DojoMenuUI : MonoBehaviour
 
         Image img = panel.GetComponent<Image>();
         img.color = bgColor;
+
+        // Soft radial vignette over the live game background so menus pop cleanly while keeping the game background visible
+        if (sprBackdrop != null)
+        {
+            var vigGo = new GameObject("MenuVignette", typeof(RectTransform), typeof(Image));
+            vigGo.transform.SetParent(panel.transform, false);
+            RectTransform vRt = vigGo.GetComponent<RectTransform>();
+            vRt.anchorMin = Vector2.zero;
+            vRt.anchorMax = Vector2.one;
+            vRt.offsetMin = Vector2.zero;
+            vRt.offsetMax = Vector2.zero;
+            Image vImg = vigGo.GetComponent<Image>();
+            vImg.sprite = sprBackdrop;
+            vImg.color = new Color(1f, 1f, 1f, 0.72f);
+            vImg.raycastTarget = false;
+        }
+
         return panel;
     }
 
@@ -1250,15 +1606,15 @@ public class DojoMenuUI : MonoBehaviour
 
         Shadow shadow = go.GetComponent<Shadow>();
         shadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
-        shadow.effectDistance = new Vector2(4f, -4f);
+        shadow.effectDistance = new Vector2(3f, -3f);
 
         return t;
     }
 
-    private Button CreateTextButton(string name, Transform parent, string label,
-        Vector2 anchoredPos, Vector2 size, Color bgColor, int fontSize, UnityEngine.Events.UnityAction onClick)
+    private Button CreateDojoButton(string name, Transform parent, string label, Sprite iconSprite,
+        Vector2 anchoredPos, Vector2 size, Color tintColor, int fontSize, UnityEngine.Events.UnityAction onClick)
     {
-        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button), typeof(Outline));
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
         go.transform.SetParent(parent, false);
 
         RectTransform rt = go.GetComponent<RectTransform>();
@@ -1266,24 +1622,51 @@ public class DojoMenuUI : MonoBehaviour
         rt.sizeDelta = size;
 
         Image img = go.GetComponent<Image>();
-        img.color = bgColor;
-
-        Outline border = go.GetComponent<Outline>();
-        border.effectColor = new Color(1f, 0.84f, 0.35f, 0.85f);
-        border.effectDistance = new Vector2(2f, -2f);
+        if (sprButton != null)
+        {
+            img.sprite = sprButton;
+            img.type = Image.Type.Sliced;
+        }
+        img.color = tintColor;
 
         Button btn = go.GetComponent<Button>();
         ColorBlock cb = btn.colors;
         cb.normalColor = Color.white;
-        cb.highlightedColor = new Color(1.15f, 1.15f, 1.15f, 1f);
-        cb.pressedColor = new Color(0.82f, 0.82f, 0.82f, 1f);
+        cb.highlightedColor = new Color(1.14f, 1.14f, 1.14f, 1f);
+        cb.pressedColor = new Color(0.84f, 0.84f, 0.84f, 1f);
         btn.colors = cb;
         btn.onClick.AddListener(SliceAudioManager.PlayButtonClick);
         btn.onClick.AddListener(onClick);
 
+        float textShiftX = 0f;
+        if (iconSprite != null)
+        {
+            float iconSize = Mathf.Clamp(size.y * 0.44f, 22f, 34f);
+            float iconX = -size.x * 0.5f + 34f + iconSize * 0.3f;
+
+            var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            iconGo.transform.SetParent(go.transform, false);
+            RectTransform iconRt = iconGo.GetComponent<RectTransform>();
+            iconRt.anchoredPosition = new Vector2(iconX, 2f);
+            iconRt.sizeDelta = new Vector2(iconSize, iconSize);
+
+            Image iconImg = iconGo.GetComponent<Image>();
+            iconImg.sprite = iconSprite;
+            iconImg.preserveAspect = true;
+            iconImg.color = new Color(1f, 0.98f, 0.92f, 0.98f);
+            iconImg.raycastTarget = false;
+
+            Shadow iconShadow = iconGo.GetComponent<Shadow>();
+            iconShadow.effectColor = new Color(0f, 0f, 0f, 0.6f);
+            iconShadow.effectDistance = new Vector2(2f, -2f);
+
+            textShiftX = iconSize * 0.45f;
+        }
+
         CreateStyledText(
-            "Label", go.transform, label, fontSize, Vector2.zero, size,
-            new Color(1f, 0.97f, 0.88f, 1f), TextAnchor.MiddleCenter
+            "Label", go.transform, label, fontSize, new Vector2(textShiftX, 2f),
+            new Vector2(size.x - 48f, size.y - 10f),
+            new Color(1f, 0.98f, 0.92f, 1f), TextAnchor.MiddleCenter
         );
 
         return btn;
