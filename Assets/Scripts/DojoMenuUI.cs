@@ -63,10 +63,49 @@ public class DojoMenuUI : MonoBehaviour
         public float riseDistance;
         public Vector2 startPos;
         public Color baseColor;
+        public bool glow;
+        public Outline outline;
     }
+
+    private struct HudCrossIcon
+    {
+        public RectTransform root;
+        public Image barA;
+        public Image barB;
+        public Vector2 basePos;
+        public float animElapsed;
+        public float animDuration;
+        public bool wasMissed;
+    }
+
+    private struct BottomDropCross
+    {
+        public RectTransform root;
+        public Image barA;
+        public Image barB;
+        public float baseX;
+        public float baseY;
+        public float elapsed;
+        public float duration;
+    }
+
+    private GameObject hudLivesRow;
+    private Transform hudEffectsLayer;
+    private HudCrossIcon[] hudCrosses;
+    private readonly List<BottomDropCross> bottomDropCrosses = new List<BottomDropCross>();
 
     private readonly List<FloatingPopup> activePopups = new List<FloatingPopup>();
     private Camera cachedMainCamera;
+
+    private Image endScreenBackdrop;
+    private RectTransform endScreenContent;
+    private bool endSlideAnimating;
+    private float endSlideElapsed;
+    private const float EndSlideDuration = 0.42f;
+
+    private Text timesUpBannerText;
+    private float timesUpElapsed;
+    private float timesUpDuration;
 
     private void Awake()
     {
@@ -102,12 +141,57 @@ public class DojoMenuUI : MonoBehaviour
             targetCanvas.gameObject.AddComponent<GraphicRaycaster>();
         }
 
+        BuildHudEffectsLayer();
         BuildMainMenu();
         BuildPauseMenu();
         BuildEndScreen();
         BuildMinimalHudPauseIcon();
         BuildConnectToast();
         RefreshVisibility();
+    }
+
+    private void BuildHudEffectsLayer()
+    {
+        var layerGo = new GameObject("HudEffectsLayer", typeof(RectTransform));
+        layerGo.transform.SetParent(targetCanvas.transform, false);
+        RectTransform rt = layerGo.GetComponent<RectTransform>();
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        hudEffectsLayer = layerGo.transform;
+    }
+
+    public void ClearTransientAnimations()
+    {
+        for (int i = activePopups.Count - 1; i >= 0; i--)
+        {
+            if (activePopups[i].rect != null) Destroy(activePopups[i].rect.gameObject);
+        }
+        activePopups.Clear();
+
+        for (int i = bottomDropCrosses.Count - 1; i >= 0; i--)
+        {
+            if (bottomDropCrosses[i].root != null) Destroy(bottomDropCrosses[i].root.gameObject);
+        }
+        bottomDropCrosses.Clear();
+
+        if (timesUpBannerText != null)
+        {
+            timesUpBannerText.gameObject.SetActive(false);
+        }
+        timesUpElapsed = 0f;
+
+        if (hudCrosses != null)
+        {
+            for (int i = 0; i < hudCrosses.Length; i++)
+            {
+                hudCrosses[i].wasMissed = false;
+                hudCrosses[i].animElapsed = 0f;
+                hudCrosses[i].animDuration = 0f;
+            }
+        }
+        endSlideAnimating = false;
     }
 
     private void Update()
@@ -135,12 +219,142 @@ public class DojoMenuUI : MonoBehaviour
         RefreshVisibility();
         RefreshPhoneIndicators();
         RefreshHudModeStatus();
+        UpdateHudCrossAnimations();
+        UpdateBottomDropCrosses();
+        UpdateTimesUpBanner();
+        UpdateEndScreenSlide();
         UpdateAirSwordUiCursors();
         UpdateFloatingPopups();
     }
 
+    public void ShowTimesUpBanner(float duration = 1.65f)
+    {
+        if (targetCanvas == null) return;
+        if (timesUpBannerText == null)
+        {
+            Transform parent = hudEffectsLayer != null ? hudEffectsLayer : targetCanvas.transform;
+            timesUpBannerText = CreateStyledText(
+                "TimesUpBanner", parent, "TIME'S UP!",
+                84, Vector2.zero, new Vector2(800f, 140f),
+                new Color(1f, 0.86f, 0.24f, 1f), TextAnchor.MiddleCenter
+            );
+            Outline ol = timesUpBannerText.GetComponent<Outline>();
+            if (ol != null)
+            {
+                ol.effectColor = new Color(0.18f, 0.05f, 0.02f, 0.98f);
+                ol.effectDistance = new Vector2(4f, -4f);
+            }
+        }
+
+        timesUpDuration = Mathf.Max(0.4f, duration);
+        timesUpElapsed = 0f;
+        timesUpBannerText.gameObject.SetActive(true);
+        timesUpBannerText.rectTransform.anchoredPosition = Vector2.zero;
+        timesUpBannerText.rectTransform.localScale = Vector3.one * 2.15f;
+        timesUpBannerText.transform.SetAsLastSibling();
+    }
+
+    private void UpdateTimesUpBanner()
+    {
+        if (timesUpBannerText == null || !timesUpBannerText.gameObject.activeSelf) return;
+
+        timesUpElapsed += Time.unscaledDeltaTime;
+        float t = Mathf.Clamp01(timesUpElapsed / timesUpDuration);
+
+        // Explosive pop-in with gentle ringing pulse, then smooth fade out right as End Screen slides in
+        float popScale = t < 0.16f
+            ? Mathf.Lerp(2.15f, 1.02f, Mathf.SmoothStep(0f, 1f, t / 0.16f))
+            : 1.02f + 0.05f * Mathf.Sin((timesUpElapsed - 0.16f) * 14f);
+        timesUpBannerText.rectTransform.localScale = Vector3.one * popScale;
+
+        float damp = 1f - Mathf.Clamp01(t / 0.25f);
+        float jitterX = Mathf.Sin(timesUpElapsed * 55f) * (10f * damp);
+        timesUpBannerText.rectTransform.anchoredPosition = new Vector2(jitterX, 0f);
+
+        float alpha = t < 0.78f ? 1f : Mathf.Lerp(1f, 0f, (t - 0.78f) / 0.22f);
+        Color col = new Color(1f, 0.86f, 0.24f, alpha);
+        timesUpBannerText.color = col;
+
+        if (timesUpElapsed >= timesUpDuration)
+        {
+            timesUpBannerText.gameObject.SetActive(false);
+        }
+    }
+
+    private void UpdateEndScreenSlide()
+    {
+        if (!endSlideAnimating || endScreenContent == null) return;
+
+        endSlideElapsed += Time.unscaledDeltaTime;
+        float t = Mathf.Clamp01(endSlideElapsed / EndSlideDuration);
+        float easeOut = 1f - Mathf.Pow(1f - t, 3f);
+
+        endScreenContent.anchoredPosition = new Vector2(0f, Mathf.Lerp(-520f, 0f, easeOut));
+        endScreenContent.localScale = Vector3.one * Mathf.Lerp(0.94f, 1.0f, easeOut);
+
+        if (endScreenBackdrop != null)
+        {
+            Color bg = endScreenBackdrop.color;
+            bg.a = Mathf.Lerp(0f, 0.82f, easeOut);
+            endScreenBackdrop.color = bg;
+        }
+
+        if (t >= 1f)
+        {
+            endSlideAnimating = false;
+        }
+    }
+
+    public void NotifyLifeLost(int crossIndex, Vector3 missedWorldPos)
+    {
+        if (hudCrosses != null && crossIndex >= 0 && crossIndex < hudCrosses.Length)
+        {
+            hudCrosses[crossIndex].wasMissed = true;
+            hudCrosses[crossIndex].animElapsed = 0f;
+            hudCrosses[crossIndex].animDuration = 0.52f;
+        }
+        ShowMissedDropCross(missedWorldPos);
+    }
+
+    public void ShowMissedDropCross(Vector3 missedWorldPos)
+    {
+        if (targetCanvas == null) return;
+        if (cachedMainCamera == null) cachedMainCamera = Camera.main;
+        if (cachedMainCamera == null) return;
+
+        Vector3 vp = cachedMainCamera.WorldToViewportPoint(missedWorldPos);
+        RectTransform canvasRect = targetCanvas.GetComponent<RectTransform>();
+        Vector2 size = canvasRect.rect.size;
+        float halfW = size.x * 0.5f;
+        float halfH = size.y * 0.5f;
+
+        float localX = Mathf.Clamp((vp.x - 0.5f) * size.x, -halfW + 64f, halfW - 64f);
+        float localY = -halfH + 64f;
+
+        var go = new GameObject("BottomMissCross", typeof(RectTransform));
+        go.transform.SetParent(hudEffectsLayer != null ? hudEffectsLayer : targetCanvas.transform, false);
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.anchoredPosition = new Vector2(localX, localY);
+        rt.sizeDelta = new Vector2(52f, 52f);
+        rt.localScale = Vector3.one * 1.35f;
+
+        Color crossColor = new Color(1f, 0.24f, 0.20f, 0.85f);
+        CreateCrossIconBars(go.transform, 42f, 8f, crossColor, new Color(0.08f, 0.02f, 0.02f, 0.85f), out Image bA, out Image bB);
+
+        bottomDropCrosses.Add(new BottomDropCross
+        {
+            root = rt,
+            barA = bA,
+            barB = bB,
+            baseX = localX,
+            baseY = localY,
+            elapsed = 0f,
+            duration = 0.85f
+        });
+    }
+
     public void ShowFloatingPopup(Vector3 worldPos, string message, Color color,
-        float fontSize = 32f, float duration = 0.78f, float riseDistance = 54f)
+        float fontSize = 32f, float duration = 0.78f, float riseDistance = 54f, bool glow = false)
     {
         if (targetCanvas == null) return;
         if (cachedMainCamera == null) cachedMainCamera = Camera.main;
@@ -160,11 +374,27 @@ public class DojoMenuUI : MonoBehaviour
         localPos.y = Mathf.Clamp(localPos.y, -halfCanvas.y + 80f, halfCanvas.y - 95f);
 
         Text txt = CreateStyledText(
-            "FloatingPopup", targetCanvas.transform, message,
-            Mathf.RoundToInt(fontSize), localPos, new Vector2(420f, 80f),
+            "FloatingPopup", hudEffectsLayer != null ? hudEffectsLayer : targetCanvas.transform, message,
+            Mathf.RoundToInt(fontSize), localPos, new Vector2(460f, 92f),
             color, TextAnchor.MiddleCenter
         );
-        txt.rectTransform.localScale = Vector3.one * 1.22f;
+        txt.rectTransform.localScale = Vector3.one * (glow ? 1.38f : 1.22f);
+
+        Outline outline = txt.GetComponent<Outline>();
+        if (glow)
+        {
+            if (outline != null)
+            {
+                outline.effectColor = new Color(0.55f, 0.92f, 1f, 0.95f);
+                outline.effectDistance = new Vector2(3f, -3f);
+            }
+            Shadow shadow = txt.GetComponent<Shadow>();
+            if (shadow != null)
+            {
+                shadow.effectColor = new Color(color.r, color.g, color.b, 0.85f);
+                shadow.effectDistance = new Vector2(0f, 0f);
+            }
+        }
 
         activePopups.Add(new FloatingPopup
         {
@@ -174,7 +404,9 @@ public class DojoMenuUI : MonoBehaviour
             duration = duration,
             riseDistance = riseDistance,
             startPos = localPos,
-            baseColor = color
+            baseColor = color,
+            glow = glow,
+            outline = outline
         });
     }
 
@@ -189,18 +421,30 @@ public class DojoMenuUI : MonoBehaviour
                 continue;
             }
 
-            p.elapsed += Time.deltaTime;
+            p.elapsed += Time.unscaledDeltaTime;
             float t = Mathf.Clamp01(p.elapsed / p.duration);
 
             p.rect.anchoredPosition = p.startPos + Vector2.up * (p.riseDistance * Mathf.SmoothStep(0f, 1f, t));
-            float scale = t < 0.16f
-                ? Mathf.Lerp(1.22f, 1.0f, t / 0.16f)
-                : Mathf.Lerp(1.0f, 1.03f, (t - 0.16f) / 0.84f);
-            p.rect.localScale = Vector3.one * scale;
+            float baseScale = t < 0.16f
+                ? Mathf.Lerp(p.glow ? 1.38f : 1.22f, 1.0f, t / 0.16f)
+                : Mathf.Lerp(1.0f, p.glow ? 1.12f : 1.03f, (t - 0.16f) / 0.84f);
+            if (p.glow)
+            {
+                baseScale *= 1f + 0.06f * Mathf.Sin(p.elapsed * 26f);
+            }
+            p.rect.localScale = Vector3.one * baseScale;
 
             Color c = p.baseColor;
-            c.a = t < 0.55f ? p.baseColor.a : Mathf.Lerp(p.baseColor.a, 0f, (t - 0.55f) / 0.45f);
+            float alpha = t < 0.55f ? p.baseColor.a : Mathf.Lerp(p.baseColor.a, 0f, (t - 0.55f) / 0.45f);
+            c.a = alpha;
             p.text.color = c;
+
+            if (p.glow && p.outline != null)
+            {
+                Color oc = p.outline.effectColor;
+                oc.a = alpha * (0.75f + 0.25f * Mathf.Sin(p.elapsed * 22f));
+                p.outline.effectColor = oc;
+            }
 
             if (p.elapsed >= p.duration)
             {
@@ -224,17 +468,38 @@ public class DojoMenuUI : MonoBehaviour
 
         if (mainMenuPanel != null) mainMenuPanel.SetActive(inMenu);
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(!inMenu && !isGameOver && isPaused);
-        if (endScreenPanel != null) endScreenPanel.SetActive(isGameOver);
         if (hudBar != null) hudBar.SetActive(!inMenu && !isPaused && !isGameOver);
 
         if (isGameOver && !endScreenPopulated)
         {
+            if (timesUpBannerText != null) timesUpBannerText.gameObject.SetActive(false);
+            if (endScreenPanel != null)
+            {
+                endScreenPanel.SetActive(true);
+                endScreenPanel.transform.SetAsLastSibling();
+            }
             PopulateEndScreen();
             endScreenPopulated = true;
+
+            endSlideAnimating = true;
+            endSlideElapsed = 0f;
+            if (endScreenContent != null)
+            {
+                endScreenContent.anchoredPosition = new Vector2(0f, -520f);
+                endScreenContent.localScale = Vector3.one * 0.94f;
+            }
+            if (endScreenBackdrop != null)
+            {
+                Color bg = endScreenBackdrop.color;
+                bg.a = 0f;
+                endScreenBackdrop.color = bg;
+            }
         }
         else if (!isGameOver)
         {
             endScreenPopulated = false;
+            endSlideAnimating = false;
+            if (endScreenPanel != null) endScreenPanel.SetActive(false);
         }
     }
 
@@ -298,31 +563,144 @@ public class DojoMenuUI : MonoBehaviour
 
     private void RefreshHudModeStatus()
     {
-        if (hudModeStatusText == null || GameManager.Instance == null) return;
+        if (GameManager.Instance == null) return;
 
-        if (GameManager.Instance.CurrentMode == GameMode.Timed)
+        bool isTimed = GameManager.Instance.CurrentMode == GameMode.Timed;
+        if (hudModeStatusText != null)
         {
-            float t = Mathf.Max(0f, GameManager.Instance.TimeRemaining);
-            int secs = Mathf.CeilToInt(t);
-            int m = secs / 60;
-            int s = secs % 60;
-            hudModeStatusText.text = $"{m}:{s:00}";
-            hudModeStatusText.color = secs <= 10
-                ? new Color(1f, 0.30f, 0.22f, 1f)
-                : new Color(1f, 0.92f, 0.72f, 1f);
-        }
-        else
-        {
-            int lives = GameManager.Instance.LivesRemaining;
-            int missed = Mathf.Clamp(3 - lives, 0, 3);
-            string crosses = "";
-            for (int i = 0; i < 3; i++)
+            hudModeStatusText.gameObject.SetActive(isTimed);
+            if (isTimed)
             {
-                crosses += i < missed ? "<color=#FF4433>X</color> " : "<color=#665544>X</color> ";
+                float t = Mathf.Max(0f, GameManager.Instance.TimeRemaining);
+                int secs = Mathf.CeilToInt(t);
+                int m = secs / 60;
+                int s = secs % 60;
+                hudModeStatusText.text = $"{m}:{s:00}";
+                hudModeStatusText.color = secs <= 10
+                    ? new Color(1f, 0.30f, 0.22f, 1f)
+                    : new Color(1f, 0.92f, 0.72f, 1f);
             }
-            hudModeStatusText.supportRichText = true;
-            hudModeStatusText.text = crosses.TrimEnd();
-            hudModeStatusText.color = Color.white;
+        }
+
+        if (hudLivesRow != null)
+        {
+            hudLivesRow.SetActive(!isTimed);
+            if (!isTimed && hudCrosses != null)
+            {
+                int lives = GameManager.Instance.LivesRemaining;
+                int missed = Mathf.Clamp(3 - lives, 0, 3);
+                for (int i = 0; i < hudCrosses.Length; i++)
+                {
+                    bool isMissed = i < missed;
+                    if (!isMissed && hudCrosses[i].wasMissed)
+                    {
+                        hudCrosses[i].wasMissed = false;
+                        hudCrosses[i].animDuration = 0f;
+                    }
+                    else if (isMissed && !hudCrosses[i].wasMissed)
+                    {
+                        hudCrosses[i].wasMissed = true;
+                        hudCrosses[i].animElapsed = 0f;
+                        hudCrosses[i].animDuration = 0.52f;
+                    }
+                }
+            }
+        }
+    }
+
+    private void UpdateHudCrossAnimations()
+    {
+        if (hudCrosses == null || hudLivesRow == null || !hudLivesRow.activeSelf) return;
+
+        Color idleCol = new Color(0.48f, 0.42f, 0.36f, 0.65f);
+        Color redCol = new Color(1f, 0.16f, 0.14f, 1f);
+
+        for (int i = 0; i < hudCrosses.Length; i++)
+        {
+            HudCrossIcon c = hudCrosses[i];
+            if (c.root == null) continue;
+
+            if (!c.wasMissed)
+            {
+                c.root.anchoredPosition = c.basePos;
+                c.root.localRotation = Quaternion.identity;
+                c.root.localScale = Vector3.one * 0.85f;
+                if (c.barA != null) c.barA.color = idleCol;
+                if (c.barB != null) c.barB.color = idleCol;
+                hudCrosses[i] = c;
+                continue;
+            }
+
+            if (c.animDuration > 0f && c.animElapsed < c.animDuration)
+            {
+                c.animElapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(c.animElapsed / c.animDuration);
+                float damp = 1f - t;
+
+                float popScale = t < 0.22f
+                    ? Mathf.Lerp(2.35f, 1.52f, t / 0.22f)
+                    : Mathf.Lerp(1.52f, 1.38f, (t - 0.22f) / 0.78f);
+                float shakeX = Mathf.Sin(c.animElapsed * 62f) * (14f * damp * damp);
+                float shakeY = Mathf.Cos(c.animElapsed * 48f) * (5f * damp * damp);
+                float rotZ = Mathf.Sin(c.animElapsed * 54f) * (18f * damp);
+
+                c.root.anchoredPosition = c.basePos + new Vector2(shakeX, shakeY);
+                c.root.localRotation = Quaternion.Euler(0f, 0f, rotZ);
+                c.root.localScale = Vector3.one * popScale;
+
+                Color flash = t < 0.20f ? Color.Lerp(Color.white, redCol, t / 0.20f) : redCol;
+                if (c.barA != null) c.barA.color = flash;
+                if (c.barB != null) c.barB.color = flash;
+            }
+            else
+            {
+                c.root.anchoredPosition = c.basePos;
+                c.root.localRotation = Quaternion.identity;
+                c.root.localScale = Vector3.one * 1.38f;
+                if (c.barA != null) c.barA.color = redCol;
+                if (c.barB != null) c.barB.color = redCol;
+            }
+
+            hudCrosses[i] = c;
+        }
+    }
+
+    private void UpdateBottomDropCrosses()
+    {
+        for (int i = bottomDropCrosses.Count - 1; i >= 0; i--)
+        {
+            BottomDropCross m = bottomDropCrosses[i];
+            if (m.root == null)
+            {
+                bottomDropCrosses.RemoveAt(i);
+                continue;
+            }
+
+            m.elapsed += Time.unscaledDeltaTime;
+            float t = Mathf.Clamp01(m.elapsed / m.duration);
+            float damp = 1f - t;
+
+            float wiggleX = Mathf.Sin(m.elapsed * 46f) * (7f * damp * damp);
+            m.root.anchoredPosition = new Vector2(m.baseX + wiggleX, m.baseY + t * 14f);
+            float scale = t < 0.18f
+                ? Mathf.Lerp(1.42f, 1.0f, t / 0.18f)
+                : Mathf.Lerp(1.0f, 0.88f, (t - 0.18f) / 0.82f);
+            m.root.localScale = Vector3.one * scale;
+
+            float alpha = t < 0.45f ? 0.85f : Mathf.Lerp(0.85f, 0f, (t - 0.45f) / 0.55f);
+            Color col = new Color(1f, 0.24f, 0.20f, alpha);
+            if (m.barA != null) m.barA.color = col;
+            if (m.barB != null) m.barB.color = col;
+
+            if (m.elapsed >= m.duration)
+            {
+                Destroy(m.root.gameObject);
+                bottomDropCrosses.RemoveAt(i);
+            }
+            else
+            {
+                bottomDropCrosses[i] = m;
+            }
         }
     }
 
@@ -615,39 +993,48 @@ public class DojoMenuUI : MonoBehaviour
     private void BuildEndScreen()
     {
         endScreenPanel = CreateOverlayPanel("EndScreenPanel", new Color(0.04f, 0.02f, 0.02f, 0.82f));
+        endScreenBackdrop = endScreenPanel.GetComponent<Image>();
+
+        var contentGo = new GameObject("EndScreenContent", typeof(RectTransform));
+        contentGo.transform.SetParent(endScreenPanel.transform, false);
+        endScreenContent = contentGo.GetComponent<RectTransform>();
+        endScreenContent.anchorMin = Vector2.zero;
+        endScreenContent.anchorMax = Vector2.one;
+        endScreenContent.offsetMin = Vector2.zero;
+        endScreenContent.offsetMax = Vector2.zero;
 
         CreateStyledText(
-            "EndTitle", endScreenPanel.transform, "GAME OVER",
+            "EndTitle", endScreenContent, "GAME OVER",
             82, new Vector2(0f, 200f), new Vector2(760f, 105f),
             new Color(1f, 0.84f, 0.28f, 1f), TextAnchor.MiddleCenter
         );
 
         endReasonText = CreateStyledText(
-            "EndReason", endScreenPanel.transform, "",
+            "EndReason", endScreenContent, "",
             26, new Vector2(0f, 132f), new Vector2(700f, 40f),
             new Color(0.95f, 0.72f, 0.58f, 0.95f), TextAnchor.MiddleCenter
         );
 
         endWinnerText = CreateStyledText(
-            "EndWinner", endScreenPanel.transform, "P1 WON!",
+            "EndWinner", endScreenContent, "P1 WON!",
             56, new Vector2(0f, 64f), new Vector2(760f, 76f),
             new Color(0.38f, 0.95f, 1f, 1f), TextAnchor.MiddleCenter
         );
 
         endScoreSummaryText = CreateStyledText(
-            "EndScores", endScreenPanel.transform, "FINAL SCORE: 0",
+            "EndScores", endScreenContent, "FINAL SCORE: 0",
             36, new Vector2(0f, -8f), new Vector2(920f, 56f),
             new Color(1f, 0.96f, 0.86f, 1f), TextAnchor.MiddleCenter
         );
 
         endButtons.Add(CreateTextButton(
-            "RetryButton", endScreenPanel.transform, "RETRY",
+            "RetryButton", endScreenContent, "RETRY",
             new Vector2(-145f, -110f), new Vector2(250f, 60f),
             new Color(0.22f, 0.58f, 0.28f, 0.95f), 32, OnRestartClicked
         ));
 
         endButtons.Add(CreateTextButton(
-            "EndQuitButton", endScreenPanel.transform, "QUIT",
+            "EndQuitButton", endScreenContent, "QUIT",
             new Vector2(145f, -110f), new Vector2(250f, 60f),
             new Color(0.68f, 0.20f, 0.16f, 0.95f), 32, OnMainMenuClicked
         ));
@@ -664,7 +1051,7 @@ public class DojoMenuUI : MonoBehaviour
         rt.offsetMin = Vector2.zero;
         rt.offsetMax = Vector2.zero;
 
-        // Top-center mode indicator (Timer in Timed mode, or 3 X's in Classic mode)
+        // Top-center Timer (Timed mode) + Clean Vector Crosses (Classic mode)
         hudModeStatusText = CreateStyledText(
             "HudModeStatus", hudBar.transform, "",
             38, Vector2.zero, new Vector2(360f, 52f),
@@ -675,6 +1062,8 @@ public class DojoMenuUI : MonoBehaviour
         modeRt.anchorMax = new Vector2(0.5f, 1f);
         modeRt.pivot = new Vector2(0.5f, 1f);
         modeRt.anchoredPosition = new Vector2(0f, -18f);
+
+        BuildHudCrossesRow();
 
         var btnGo = new GameObject("HudPauseIconButton", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Outline));
         btnGo.transform.SetParent(hudBar.transform, false);
@@ -694,10 +1083,80 @@ public class DojoMenuUI : MonoBehaviour
         border.effectDistance = new Vector2(1.5f, -1.5f);
 
         Button btn = btnGo.GetComponent<Button>();
+        btn.onClick.AddListener(SliceAudioManager.PlayButtonClick);
         btn.onClick.AddListener(OnPauseClicked);
 
         CreatePauseBar(btnGo.transform, -7f);
         CreatePauseBar(btnGo.transform, 7f);
+    }
+
+    private void BuildHudCrossesRow()
+    {
+        hudLivesRow = new GameObject("HudLivesRow", typeof(RectTransform));
+        hudLivesRow.transform.SetParent(hudBar.transform, false);
+
+        RectTransform rowRt = hudLivesRow.GetComponent<RectTransform>();
+        rowRt.anchorMin = new Vector2(0.5f, 1f);
+        rowRt.anchorMax = new Vector2(0.5f, 1f);
+        rowRt.pivot = new Vector2(0.5f, 1f);
+        rowRt.anchoredPosition = new Vector2(0f, -38f);
+        rowRt.sizeDelta = new Vector2(220f, 56f);
+
+        hudCrosses = new HudCrossIcon[3];
+        const float spacing = 54f;
+        for (int i = 0; i < 3; i++)
+        {
+            var crossGo = new GameObject($"LifeCross_{i}", typeof(RectTransform));
+            crossGo.transform.SetParent(hudLivesRow.transform, false);
+            RectTransform rt = crossGo.GetComponent<RectTransform>();
+            Vector2 basePos = new Vector2((i - 1) * spacing, 0f);
+            rt.anchoredPosition = basePos;
+            rt.sizeDelta = new Vector2(40f, 40f);
+
+            CreateCrossIconBars(
+                crossGo.transform, 32f, 6.5f,
+                new Color(0.48f, 0.42f, 0.36f, 0.65f),
+                new Color(0.06f, 0.03f, 0.02f, 0.92f),
+                out Image bA, out Image bB
+            );
+
+            hudCrosses[i] = new HudCrossIcon
+            {
+                root = rt,
+                barA = bA,
+                barB = bB,
+                basePos = basePos,
+                animElapsed = 0f,
+                animDuration = 0f,
+                wasMissed = false
+            };
+        }
+    }
+
+    private static void CreateCrossIconBars(Transform parent, float length, float thickness, Color fillColor,
+        Color outlineColor, out Image barA, out Image barB)
+    {
+        barA = CreateCrossArm(parent, "ArmA", 45f, length, thickness, fillColor, outlineColor);
+        barB = CreateCrossArm(parent, "ArmB", -45f, length, thickness, fillColor, outlineColor);
+    }
+
+    private static Image CreateCrossArm(Transform parent, string name, float zRot, float length, float thickness,
+        Color fillColor, Color outlineColor)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Outline));
+        go.transform.SetParent(parent, false);
+        RectTransform rt = go.GetComponent<RectTransform>();
+        rt.sizeDelta = new Vector2(length, thickness);
+        rt.localRotation = Quaternion.Euler(0f, 0f, zRot);
+
+        Image img = go.GetComponent<Image>();
+        img.color = fillColor;
+        img.raycastTarget = false;
+
+        Outline outline = go.GetComponent<Outline>();
+        outline.effectColor = outlineColor;
+        outline.effectDistance = new Vector2(1.5f, -1.5f);
+        return img;
     }
 
     private static void CreatePauseBar(Transform parent, float xOffset)
@@ -819,6 +1278,7 @@ public class DojoMenuUI : MonoBehaviour
         cb.highlightedColor = new Color(1.15f, 1.15f, 1.15f, 1f);
         cb.pressedColor = new Color(0.82f, 0.82f, 0.82f, 1f);
         btn.colors = cb;
+        btn.onClick.AddListener(SliceAudioManager.PlayButtonClick);
         btn.onClick.AddListener(onClick);
 
         CreateStyledText(

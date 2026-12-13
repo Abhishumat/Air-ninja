@@ -22,6 +22,7 @@ public class Fruit : MonoBehaviour
     private Color? customJuiceColor;
     private bool configuredCustom;
     private bool hasEnteredPlayfield;
+    private bool hasPlayedSpawnWhoosh;
     private bool wasSliced;
     private bool supportsDynamicCut;
     private bool hasCuttableLeaf;
@@ -29,6 +30,7 @@ public class Fruit : MonoBehaviour
     private float leafLocalRadius;
     private float lastGrazeTime = -10f;
     private float cachedTriggerRadius = 1.05f;
+    private float spawnScaleMultiplier = 1f;
     private PhysicsMaterial bouncyMaterialCache;
     private Material cachedInsideMaterial;
     private Camera cachedMainCamera;
@@ -84,6 +86,18 @@ public class Fruit : MonoBehaviour
     private void OnDisable()
     {
         ActiveFruits.Remove(this);
+    }
+
+    public FruitKind Kind => fruitKind;
+
+    public void SetSpawnScaleMultiplier(float scaleMult)
+    {
+        spawnScaleMultiplier = Mathf.Clamp(scaleMult, 0.55f, 1.65f);
+        transform.localScale = transform.localScale * spawnScaleMultiplier;
+        if (fruitCollider is SphereCollider triggerSphere)
+        {
+            cachedTriggerRadius = triggerSphere.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y);
+        }
     }
 
     public Vector2 GetWorldCenter2D()
@@ -587,6 +601,16 @@ public class Fruit : MonoBehaviour
             return;
         }
 
+        // Trigger swosh slightly earlier right as fruit approaches bottom viewport edge
+        if (!hasPlayedSpawnWhoosh
+            && vp.z > 0f
+            && vp.x >= -0.04f && vp.x <= 1.04f
+            && vp.y >= -0.04f && vp.y <= 0.98f)
+        {
+            hasPlayedSpawnWhoosh = true;
+            SliceAudioManager.PlaySpawnWhoosh(spawnScaleMultiplier);
+        }
+
         if (!hasEnteredPlayfield && transform.position.y > -8f)
         {
             hasEnteredPlayfield = true;
@@ -596,7 +620,7 @@ public class Fruit : MonoBehaviour
             wasSliced = true;
             if (vp.x >= -0.02f && vp.x <= 1.02f)
             {
-                GameManager.Instance?.NotifyMissedFruit();
+                GameManager.Instance?.NotifyMissedFruit(transform.position);
             }
             Destroy(gameObject);
         }
@@ -673,6 +697,7 @@ public class Fruit : MonoBehaviour
         bool isLeafCritical = (outcome == SliceOutcome.LeafCritical);
         int awardedPoints = points + (isLeafCritical ? 3 : 0);
         GameManager.Instance?.IncreaseScore(awardedPoints, playerId);
+        SliceAudioManager.PlayFruitSlice(fruitKind, spawnScaleMultiplier, isLeafCritical);
 
         if (isLeafCritical)
         {

@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c1d04d287ab55074db9013e9785bcd61, type: 3}
+  m_Name: SliceAudioConfig
+  m_EditorClassIdentifier: Assembly-CSharp::SliceAudioConfig
+  standardSlices:
+  - {fileID: 8300000, guid: 18bb376a59f0dfb4eac5d0f258295717, type: 3}
+  - {fileID: 8300000, guid: 2bffe5254758c9f46b0bd9ddee219bf5, type: 3}
+  - {fileID: 8300000, guid: ce1c946415481d94880527ec51bed7e1, type: 3}
+  - {fileID: 8300000, guid: 82fedfd85bd3c3345b0e180e93045db7, type: 3}
+  smallSlice: {fileID: 8300000, guid: 3f6664212ef5d1b489ed0a566d1f28f8, type: 3}
+  bigSlice: {fileID: 8300000, guid: 4265b30fec9440a46b5c49d1a5687c22, type: 3}
+  specialSlice: {fileID: 8300000, guid: ce07034f02da37e4087ee9cf5432b63d, type: 3}
+  spawnWhooshes:
+  - {fileID: 8300000, guid: 313b9cf6c230aaa4097d58c9dcbe63e0, type: 3}
+  - {fileID: 8300000, guid: c95edd7355c5a924abcd144683f43485, type: 3}
+  - {fileID: 8300000, guid: e83eb5c15fb4ef94a9071505c5f5e189, type: 3}
+  - {fileID: 8300000, guid: aafff6c221abe5b48be1ba3c84f0b180, type: 3}
+  - {fileID: 8300000, guid: 4579653713a7211429aeabb3559bae3e, type: 3}
+  - {fileID: 8300000, guid: 1e74c3b48d654b243b8b7f9dd428522f, type: 3}
+  - {fileID: 8300000, guid: c90ec6af63e93a94d839a067ef0fc195, type: 3}
+  - {fileID: 8300000, guid: 7094478c33035cc4eb92d46e9aeb3f16, type: 3}
+  - {fileID: 8300000, guid: ba77c2a2f5412884c91f0ed62b923c00, type: 3}
+  bombFuse: {fileID: 8300000, guid: 1b84375e7938eb74babaecf4f880afa1, type: 3}
+  bombExplode: {fileID: 8300000, guid: c58d346c91d35d54d93c27247fa089f9, type: 3}
+  errorSound: {fileID: 8300000, guid: d3feeec93468ab84c957993b79eeebf1, type: 3}

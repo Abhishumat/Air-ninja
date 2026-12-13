@@ -6,16 +6,31 @@ public class Bomb : MonoBehaviour
     public static readonly List<Bomb> ActiveBombs = new List<Bomb>();
 
     private bool triggered;
+    private bool fuseActiveOnScreen;
     private Collider bombCollider;
     private PhysicsMaterial bouncyMaterial;
+    private AudioSource fuseAudioSource;
+    private Camera cachedMainCamera;
 
     private void Awake()
     {
+        cachedMainCamera = Camera.main;
         bombCollider = GetComponent<Collider>();
         if (bombCollider != null)
         {
             bombCollider.isTrigger = true;
         }
+
+        fuseAudioSource = GetComponent<AudioSource>();
+        if (fuseAudioSource == null)
+        {
+            fuseAudioSource = gameObject.AddComponent<AudioSource>();
+        }
+        fuseAudioSource.playOnAwake = false;
+        fuseAudioSource.loop = true;
+        fuseAudioSource.spatialBlend = 0f;
+        fuseAudioSource.volume = 0.65f;
+        fuseAudioSource.ignoreListenerPause = true;
 
         Rigidbody rb = GetComponent<Rigidbody>();
         if (rb != null)
@@ -25,6 +40,60 @@ public class Bomb : MonoBehaviour
         }
 
         EnsureSolidBodyCollider();
+    }
+
+    private void Update()
+    {
+        if (triggered) return;
+
+        bool suppressAudio = GameManager.Instance != null
+            && (GameManager.Instance.IsInMenu || GameManager.Instance.IsPaused || GameManager.Instance.IsGameOver);
+        if (suppressAudio)
+        {
+            StopFuseAudio();
+            return;
+        }
+
+        if (cachedMainCamera == null) cachedMainCamera = Camera.main;
+        if (cachedMainCamera == null) return;
+
+        Vector3 vp = cachedMainCamera.WorldToViewportPoint(transform.position);
+        bool inSight = vp.z > 0f && vp.x >= -0.04f && vp.x <= 1.04f && vp.y >= -0.04f && vp.y <= 1.02f;
+
+        if (inSight && !fuseActiveOnScreen)
+        {
+            AudioClip fuseClip = SliceAudioManager.GetBombFuseClip();
+            if (fuseClip != null && fuseAudioSource != null)
+            {
+                fuseAudioSource.clip = fuseClip;
+                fuseAudioSource.Play();
+                fuseActiveOnScreen = true;
+            }
+        }
+        else if (!inSight && fuseActiveOnScreen)
+        {
+            StopFuseAudio();
+        }
+    }
+
+    private void StopFuseAudio()
+    {
+        fuseActiveOnScreen = false;
+        if (fuseAudioSource != null && fuseAudioSource.isPlaying)
+        {
+            fuseAudioSource.Stop();
+        }
+    }
+
+    public static void StopAllFuseAudio()
+    {
+        for (int i = ActiveBombs.Count - 1; i >= 0; i--)
+        {
+            if (ActiveBombs[i] != null)
+            {
+                ActiveBombs[i].StopFuseAudio();
+            }
+        }
     }
 
     private void Start()
@@ -74,12 +143,14 @@ public class Bomb : MonoBehaviour
     private void OnEnable()
     {
         triggered = false;
+        fuseActiveOnScreen = false;
         if (bombCollider != null) bombCollider.enabled = true;
         if (!ActiveBombs.Contains(this)) ActiveBombs.Add(this);
     }
 
     private void OnDisable()
     {
+        StopFuseAudio();
         ActiveBombs.Remove(this);
     }
 
@@ -96,8 +167,9 @@ public class Bomb : MonoBehaviour
     {
         if (triggered) return;
         triggered = true;
+        StopFuseAudio();
         if (bombCollider != null) bombCollider.enabled = false;
-        GameManager.Instance?.Explode(offenderPlayerId);
+        GameManager.Instance?.Explode(offenderPlayerId, transform.position, gameObject);
     }
 
     private void OnTriggerEnter(Collider other)

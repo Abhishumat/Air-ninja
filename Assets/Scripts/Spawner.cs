@@ -160,12 +160,19 @@ public class Spawner : MonoBehaviour
         );
 
         GameObject obj = Instantiate(prefab, position, rotation);
-        if (!isBomb && isCustom)
+        if (!isBomb)
         {
             Fruit f = obj.GetComponent<Fruit>();
-            if (f != null)
+            if (isCustom && f != null)
             {
                 f.ConfigureCustomFruit(customFruits[pick - prefabCount]);
+            }
+
+            if (f != null)
+            {
+                FruitCatalog.Spec spec = FruitCatalog.GetSpec(f.Kind);
+                float scaleMult = Random.Range(spec.minScale, spec.maxScale);
+                f.SetSpawnScaleMultiplier(scaleMult);
             }
         }
         Destroy(obj, maxLifetime);

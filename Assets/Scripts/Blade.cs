@@ -19,23 +19,45 @@ public class Blade : MonoBehaviour
     private int strokeComboCount;
     private float lastComboHitTime;
     private Vector3 lastComboHitWorldPos;
-    private const float ComboWindowSeconds = 0.28f;
+    private const float ComboWindowSeconds = 0.32f;
+
+    private Material trailRuntimeMaterial;
+    private Color baseTrailColor = new Color(0.80f, 0.96f, 1.00f, 1.00f);
+    private float smoothedSpeed;
+    private const float BaseTrailWidth = 0.72f;
+    private const float MaxFastTrailWidth = 1.12f;
+    private static readonly int TrailColorId = Shader.PropertyToID("_Color");
+    private static readonly int TrailIntensityId = Shader.PropertyToID("_Intensity");
 
     private void Awake()
     {
-
         mainCamera = Camera.main;
         sliceCollider = GetComponent<Collider>();
         sliceTrail = GetComponentInChildren<TrailRenderer>();
         if (sliceTrail != null)
         {
-            if (trailMaterial != null)
+            Material sourceMat = trailMaterial != null ? trailMaterial : sliceTrail.sharedMaterial;
+            if (sourceMat != null)
             {
-                sliceTrail.sharedMaterial = trailMaterial;
+                trailRuntimeMaterial = new Material(sourceMat);
+                if (trailRuntimeMaterial.HasProperty(TrailColorId))
+                {
+                    baseTrailColor = trailRuntimeMaterial.GetColor(TrailColorId);
+                }
+                sliceTrail.sharedMaterial = trailRuntimeMaterial;
             }
 
-            sliceTrail.time = 0.16f;
-            sliceTrail.widthMultiplier = 0.58f;
+            sliceTrail.time = 0.19f;
+            sliceTrail.minVertexDistance = 0.06f;
+            sliceTrail.numCornerVertices = 6;
+            sliceTrail.numCapVertices = 6;
+            sliceTrail.widthMultiplier = BaseTrailWidth;
+            sliceTrail.widthCurve = new AnimationCurve(
+                new Keyframe(0.00f, 0.90f),
+                new Keyframe(0.18f, 1.00f),
+                new Keyframe(0.55f, 0.56f),
+                new Keyframe(1.00f, 0.00f)
+            );
         }
         if (mainCamera == null)
         {
@@ -85,11 +107,54 @@ public class Blade : MonoBehaviour
         }
     }
 
+    private void OnDestroy()
+    {
+        if (trailRuntimeMaterial != null)
+        {
+            if (Application.isPlaying) Destroy(trailRuntimeMaterial);
+            else DestroyImmediate(trailRuntimeMaterial);
+            trailRuntimeMaterial = null;
+        }
+    }
+
     private void LateUpdate()
     {
+        if (slicing)
+        {
+            // Gently decay speed glow between frames when pointer pauses
+            smoothedSpeed = Mathf.Lerp(smoothedSpeed, 0f, Mathf.Clamp01(Time.unscaledDeltaTime * 8f));
+            ApplySpeedTrailGlow();
+        }
+
         if (strokeComboCount > 0 && (Time.time - lastComboHitTime) >= ComboWindowSeconds)
         {
             FlushCombo();
+        }
+    }
+
+    private void UpdateTrailSpeedGlow(float instantSpeed)
+    {
+        smoothedSpeed = Mathf.Max(smoothedSpeed, instantSpeed);
+        smoothedSpeed = Mathf.Lerp(smoothedSpeed, instantSpeed, Mathf.Clamp01(Time.unscaledDeltaTime * 22f));
+        ApplySpeedTrailGlow();
+    }
+
+    private void ApplySpeedTrailGlow()
+    {
+        if (sliceTrail == null) return;
+        float speedFactor = Mathf.Clamp01((smoothedSpeed - 8f) / 38f);
+        sliceTrail.widthMultiplier = Mathf.Lerp(BaseTrailWidth, MaxFastTrailWidth, speedFactor);
+
+        if (trailRuntimeMaterial != null)
+        {
+            if (trailRuntimeMaterial.HasProperty(TrailIntensityId))
+            {
+                trailRuntimeMaterial.SetFloat(TrailIntensityId, Mathf.Lerp(1.85f, 4.60f, speedFactor));
+            }
+            if (trailRuntimeMaterial.HasProperty(TrailColorId))
+            {
+                trailRuntimeMaterial.SetColor(TrailColorId, Color.Lerp(baseTrailColor, Color.white, speedFactor * 0.55f));
+            }
         }
     }
 
@@ -172,11 +237,13 @@ public class Blade : MonoBehaviour
     public void InitializePlayer(string id, Color trailColor)
     {
         playerId = id;
+        baseTrailColor = Color.Lerp(trailColor, Color.white, 0.25f);
         if (sliceTrail != null)
         {
             sliceTrail.startColor = trailColor;
             sliceTrail.endColor = new Color(trailColor.r, trailColor.g, trailColor.b, 0f);
         }
+        ApplySpeedTrailGlow();
 
         // Create a visible cursor dot so the player always sees where their sword is pointing
         GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -229,6 +296,7 @@ public class Blade : MonoBehaviour
         sliceCollider.enabled = activeMove;
 
         transform.position = newPosition;
+        UpdateTrailSpeedGlow(velocity);
         if (activeMove)
         {
             PerformSweptSliceCheck(prev, newPosition);
@@ -244,17 +312,20 @@ public class Blade : MonoBehaviour
     {
         transform.position = ScreenToPlayPlane(Input.mousePosition);
         previousPosition = transform.position;
+        smoothedSpeed = 0f;
 
         strokeComboCount = 0;
         slicing = true;
         sliceCollider.enabled = true;
         sliceTrail.enabled = true;
         sliceTrail.Clear();
+        ApplySpeedTrailGlow();
     }
 
     private void StopSlice()
     {
         FlushCombo();
+        smoothedSpeed = 0f;
         slicing = false;
         sliceCollider.enabled = false;
         sliceTrail.enabled = false;
@@ -273,6 +344,7 @@ public class Blade : MonoBehaviour
         sliceCollider.enabled = activeMove;
 
         transform.position = newPosition;
+        UpdateTrailSpeedGlow(velocity);
         if (activeMove)
         {
             PerformSweptSliceCheck(prev, newPosition);
