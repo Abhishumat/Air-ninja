@@ -61,13 +61,17 @@ public class DojoMenuUI : MonoBehaviour
     private Text mainUrlText;
     private Text mainPhoneBadgeText;
     private Image mainPhoneDot;
+    private RawImage lobbyQrImage;
     private Text lobbyRosterText;
     private Text lobbyModeBtnLabel;
     private Text lobbyMouseBtnLabel;
     private Text pauseUrlText;
     private Text pausePhoneBadgeText;
     private Image pausePhoneDot;
+    private RawImage pauseQrImage;
     private Text pauseModeSubtitleText;
+    private Texture2D qrTexture;
+    private string lastQrUrl;
 
     private Text hudModeStatusText;
     private Button hudPauseButton;
@@ -182,6 +186,12 @@ public class DojoMenuUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (qrTexture != null)
+        {
+            if (Application.isPlaying) Destroy(qrTexture);
+            else DestroyImmediate(qrTexture);
+            qrTexture = null;
+        }
         if (Instance == this) Instance = null;
     }
 
@@ -1006,6 +1016,22 @@ public class DojoMenuUI : MonoBehaviour
         }
         if (mainPhoneDot != null && badge != lastDisplayedPhoneBadge) mainPhoneDot.color = dotColor;
 
+        string qrTarget = AirSwordBridge.Instance != null && !string.IsNullOrEmpty(AirSwordBridge.Instance.FallbackIpUrl)
+            ? AirSwordBridge.Instance.FallbackIpUrl
+            : (AirSwordBridge.Instance != null ? AirSwordBridge.Instance.CurrentUrl : string.Empty);
+        if (!string.IsNullOrEmpty(qrTarget) && qrTarget != lastQrUrl)
+        {
+            lastQrUrl = qrTarget;
+            if (qrTexture != null)
+            {
+                if (Application.isPlaying) Destroy(qrTexture);
+                else DestroyImmediate(qrTexture);
+            }
+            qrTexture = QrCodeGenerator.GenerateTexture(qrTarget, 4);
+            if (lobbyQrImage != null) lobbyQrImage.texture = qrTexture;
+            if (pauseQrImage != null) pauseQrImage.texture = qrTexture;
+        }
+
         if (lobbyRosterText != null && GameManager.Instance != null && GameManager.Instance.IsInMenu && currentMenuView == MainMenuView.MultiplayerLobby)
         {
             lobbySb.Clear();
@@ -1358,57 +1384,59 @@ public class DojoMenuUI : MonoBehaviour
         lobbyViewGo = CreateMenuViewRoot(parent, "MultiplayerLobbyView");
 
         CreateSubtitlePlaque("LobbyPlaque", lobbyViewGo.transform, "MULTIPLAYER LOBBY",
-            new Vector2(0f, 102f), new Vector2(420f, 50f), 22);
+            new Vector2(0f, 114f), new Vector2(420f, 48f), 22);
 
-        RectTransform lobbyCard = CreateDojoPanel("LobbyCard", lobbyViewGo.transform, new Vector2(0f, -24f), new Vector2(820f, 224f));
+        RectTransform lobbyCard = CreateDojoPanel("LobbyCard", lobbyViewGo.transform, new Vector2(0f, -14f), new Vector2(860f, 252f));
+
+        lobbyQrImage = CreateQrCard(lobbyCard, new Vector2(-302f, 12f), 186f, "SCAN WITH CAMERA", 13);
 
         mainUrlText = CreateStyledText(
             "AirSwordURL", lobbyCard, "https://...",
-            26, new Vector2(0f, 76f), new Vector2(780f, 38f),
+            24, new Vector2(106f, 84f), new Vector2(560f, 36f),
             new Color(0.32f, 0.86f, 1f, 1f), TextAnchor.MiddleCenter
         );
         mainUrlText.resizeTextForBestFit = true;
-        mainUrlText.resizeTextMinSize = 14;
-        mainUrlText.resizeTextMaxSize = 26;
+        mainUrlText.resizeTextMinSize = 13;
+        mainUrlText.resizeTextMaxSize = 24;
 
-        CreatePhoneStatusRow(lobbyCard, new Vector2(0f, 40f), out mainPhoneDot, out mainPhoneBadgeText);
-        CreateDivider(lobbyCard, new Vector2(0f, 18f), new Vector2(680f, 12f));
+        CreatePhoneStatusRow(lobbyCard, new Vector2(106f, 48f), out mainPhoneDot, out mainPhoneBadgeText, 550f);
+        CreateDivider(lobbyCard, new Vector2(106f, 26f), new Vector2(520f, 10f));
 
         lobbyRosterText = CreateStyledText(
             "LobbyRoster", lobbyCard, "WAITING FOR SWORDS...",
-            19, new Vector2(0f, -16f), new Vector2(760f, 44f),
+            18, new Vector2(106f, -10f), new Vector2(540f, 44f),
             Color.white, TextAnchor.MiddleCenter
         );
         lobbyRosterText.supportRichText = true;
         lobbyRosterText.resizeTextForBestFit = true;
-        lobbyRosterText.resizeTextMinSize = 13;
-        lobbyRosterText.resizeTextMaxSize = 19;
+        lobbyRosterText.resizeTextMinSize = 12;
+        lobbyRosterText.resizeTextMaxSize = 18;
 
         Button modeToggleBtn = CreateDojoButton(
             "LobbyModeToggle", lobbyCard, "MODE: CLASSIC", sprGlyphClock,
-            new Vector2(-170f, -72f), new Vector2(296f, 54f),
-            new Color(0.18f, 0.48f, 0.78f, 1f), 20, OnToggleLobbyModeClicked
+            new Vector2(-24f, -76f), new Vector2(252f, 52f),
+            new Color(0.18f, 0.48f, 0.78f, 1f), 19, OnToggleLobbyModeClicked
         );
         lobbyModeBtnLabel = modeToggleBtn.GetComponentInChildren<Text>();
         lobbyButtons.Add(modeToggleBtn);
 
         Button mouseToggleBtn = CreateDojoButton(
             "LobbyMouseToggle", lobbyCard, "MOUSE: ON", null,
-            new Vector2(170f, -72f), new Vector2(270f, 54f),
-            new Color(0.24f, 0.56f, 0.34f, 1f), 20, OnToggleMouseSwordClicked
+            new Vector2(242f, -76f), new Vector2(236f, 52f),
+            new Color(0.24f, 0.56f, 0.34f, 1f), 19, OnToggleMouseSwordClicked
         );
         lobbyMouseBtnLabel = mouseToggleBtn.GetComponentInChildren<Text>();
         lobbyButtons.Add(mouseToggleBtn);
 
         lobbyButtons.Add(CreateDojoButton(
             "LobbyStartButton", lobbyViewGo.transform, "START MATCH", sprGlyphPlay,
-            new Vector2(-135f, -186f), new Vector2(310f, 68f),
+            new Vector2(-135f, -196f), new Vector2(310f, 66f),
             new Color(0.20f, 0.66f, 0.30f, 1f), 26, OnLobbyStartMatchClicked
         ));
 
         lobbyButtons.Add(CreateDojoButton(
             "LobbyBackButton", lobbyViewGo.transform, "BACK", sprGlyphHome,
-            new Vector2(175f, -186f), new Vector2(220f, 68f),
+            new Vector2(175f, -196f), new Vector2(220f, 66f),
             new Color(0.38f, 0.33f, 0.44f, 1f), 24, OnBackToHomeClicked
         ));
     }
@@ -1492,47 +1520,49 @@ public class DojoMenuUI : MonoBehaviour
         pauseModeSubtitleText = CreateSubtitlePlaque("PauseModePlaque", content, "CLASSIC  DOJO",
             new Vector2(0f, 126f), new Vector2(360f, 50f), 20);
 
-        RectTransform pauseCard = CreateDojoPanel("PauseCard", content, new Vector2(0f, -84f), new Vector2(760f, 336f));
+        RectTransform pauseCard = CreateDojoPanel("PauseCard", content, new Vector2(0f, -84f), new Vector2(780f, 356f));
+
+        pauseQrImage = CreateQrCard(pauseCard, new Vector2(-290f, 90f), 124f, "SCAN QR", 11);
 
         CreateStyledText(
             "PauseAirSwordHeader", pauseCard, "AIR SWORD CONNECTION",
-            16, new Vector2(0f, 124f), new Vector2(680f, 26f),
+            15, new Vector2(78f, 134f), new Vector2(540f, 24f),
             new Color(0.88f, 0.80f, 0.66f, 0.92f), TextAnchor.MiddleCenter
         );
 
         pauseUrlText = CreateStyledText(
             "PauseAirSwordURL", pauseCard, "https://...",
-            25, new Vector2(0f, 92f), new Vector2(720f, 38f),
+            24, new Vector2(78f, 96f), new Vector2(560f, 36f),
             new Color(0.32f, 0.86f, 1f, 1f), TextAnchor.MiddleCenter
         );
         pauseUrlText.resizeTextForBestFit = true;
-        pauseUrlText.resizeTextMinSize = 14;
-        pauseUrlText.resizeTextMaxSize = 25;
+        pauseUrlText.resizeTextMinSize = 13;
+        pauseUrlText.resizeTextMaxSize = 24;
 
-        CreatePhoneStatusRow(pauseCard, new Vector2(0f, 52f), out pausePhoneDot, out pausePhoneBadgeText);
-        CreateDivider(pauseCard, new Vector2(0f, 24f), new Vector2(620f, 14f));
+        CreatePhoneStatusRow(pauseCard, new Vector2(78f, 56f), out pausePhoneDot, out pausePhoneBadgeText, 550f);
+        CreateDivider(pauseCard, new Vector2(0f, 14f), new Vector2(660f, 12f));
 
         pauseButtons.Add(CreateDojoButton(
             "ResumeButton", pauseCard, "RESUME", sprGlyphPlay,
-            new Vector2(0f, -34f), new Vector2(320f, 68f),
+            new Vector2(0f, -44f), new Vector2(320f, 66f),
             new Color(0.20f, 0.66f, 0.30f, 1f), 30, OnResumeClicked
         ));
 
         pauseButtons.Add(CreateDojoButton(
             "RestartButton", pauseCard, "RESTART", sprGlyphRestart,
-            new Vector2(-232f, -114f), new Vector2(216f, 56f),
+            new Vector2(-232f, -124f), new Vector2(216f, 56f),
             new Color(0.84f, 0.46f, 0.14f, 1f), 22, OnRestartClicked
         ));
 
         pauseButtons.Add(CreateDojoButton(
             "PauseSettingsButton", pauseCard, "SETTINGS", null,
-            new Vector2(0f, -114f), new Vector2(212f, 56f),
+            new Vector2(0f, -124f), new Vector2(212f, 56f),
             new Color(0.18f, 0.48f, 0.78f, 1f), 22, OnOpenSettingsClicked
         ));
 
         pauseButtons.Add(CreateDojoButton(
             "MainMenuButton", pauseCard, "MAIN MENU", sprGlyphHome,
-            new Vector2(232f, -114f), new Vector2(216f, 56f),
+            new Vector2(232f, -124f), new Vector2(216f, 56f),
             new Color(0.38f, 0.33f, 0.44f, 1f), 20, OnMainMenuClicked
         ));
     }
@@ -1927,27 +1957,61 @@ public class DojoMenuUI : MonoBehaviour
         img.raycastTarget = false;
     }
 
-    private void CreatePhoneStatusRow(Transform parent, Vector2 anchoredPos, out Image dotImg, out Text statusTxt)
+    private RawImage CreateQrCard(Transform parent, Vector2 anchoredPos, float size, string caption, int captionFontSize)
+    {
+        var holder = new GameObject("QrCodeCard", typeof(RectTransform), typeof(Image));
+        holder.transform.SetParent(parent, false);
+        RectTransform rt = holder.GetComponent<RectTransform>();
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = new Vector2(size + 12f, size + 12f);
+
+        Image bg = holder.GetComponent<Image>();
+        bg.color = new Color(1f, 0.99f, 0.96f, 1f);
+        bg.raycastTarget = false;
+
+        var rawGo = new GameObject("QrRawImage", typeof(RectTransform), typeof(RawImage));
+        rawGo.transform.SetParent(holder.transform, false);
+        RectTransform rawRt = rawGo.GetComponent<RectTransform>();
+        rawRt.anchoredPosition = Vector2.zero;
+        rawRt.sizeDelta = new Vector2(size, size);
+
+        RawImage raw = rawGo.GetComponent<RawImage>();
+        raw.color = Color.white;
+        raw.raycastTarget = false;
+
+        CreateStyledText(
+            "QrCaption", holder.transform, caption,
+            captionFontSize, new Vector2(0f, -(size * 0.5f + 18f)), new Vector2(size + 40f, 22f),
+            new Color(0.95f, 0.88f, 0.72f, 0.95f), TextAnchor.MiddleCenter
+        );
+
+        return raw;
+    }
+
+    private void CreatePhoneStatusRow(Transform parent, Vector2 anchoredPos, out Image dotImg, out Text statusTxt, float width = 560f)
     {
         var row = new GameObject("PhoneStatusRow", typeof(RectTransform));
         row.transform.SetParent(parent, false);
         RectTransform rt = row.GetComponent<RectTransform>();
         rt.anchoredPosition = anchoredPos;
-        rt.sizeDelta = new Vector2(720f, 30f);
+        rt.sizeDelta = new Vector2(width, 30f);
 
         var dotGo = new GameObject("Dot", typeof(RectTransform), typeof(Image));
         dotGo.transform.SetParent(row.transform, false);
         RectTransform dotRt = dotGo.GetComponent<RectTransform>();
-        dotRt.anchoredPosition = new Vector2(-264f, 0f);
-        dotRt.sizeDelta = new Vector2(14f, 14f);
+        dotRt.anchoredPosition = new Vector2(-(width * 0.5f - 16f), 0f);
+        dotRt.sizeDelta = new Vector2(13f, 13f);
         dotImg = dotGo.GetComponent<Image>();
         dotImg.raycastTarget = false;
 
         statusTxt = CreateStyledText(
             "StatusText", row.transform, "WAITING FOR PHONE...",
-            16, new Vector2(14f, 0f), new Vector2(660f, 28f),
+            15, new Vector2(12f, 0f), new Vector2(width - 42f, 28f),
             new Color(0.95f, 0.84f, 0.58f, 0.95f), TextAnchor.MiddleCenter
         );
+        statusTxt.resizeTextForBestFit = true;
+        statusTxt.resizeTextMinSize = 11;
+        statusTxt.resizeTextMaxSize = 15;
     }
 
     private GameObject CreateOverlayPanel(string name, Color bgColor)
