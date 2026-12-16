@@ -4,7 +4,7 @@ A stylized 3D fruit-slicing game built in **Unity 6** (Built-in Render Pipeline)
 
 ---
 <video width="640" height="360" controls>
-  <source src="path/to/your-video.mp4" type="video/mp4">
+  <source src="Assets/Demo/AirNinja_Demo.mp4" type="video/mp4">
   Your browser does not support the video tag.
 </video>
 
