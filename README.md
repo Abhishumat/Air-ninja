@@ -4,7 +4,7 @@ A stylized 3D fruit-slicing game built in **Unity 6** (Built-in Render Pipeline)
 
 ---
 
-<video src="https://github.com/user-attachments/assets/a0bb0a0e-95e9-42d3-852e-13e27833fdad" controls width="100%"></video>
+[Air Ninja Demo](https://github.com/user-attachments/assets/a0bb0a0e-95e9-42d3-852e-13e27833fdad)
 
 ---
 
