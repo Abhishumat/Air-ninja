@@ -3,7 +3,9 @@
 A stylized 3D fruit-slicing game built in **Unity 6** (Built-in Render Pipeline), inspired by *Fruit Ninja*, featuring **real-time 3D mesh slicing**, single-player & multiplayer modes, and a **phone-as-a-sword ("Air Sword")** wireless controller over HTTPS/WebSockets.
 
 ---
-https://github.com/user-attachments/assets/ae458f59-4285-46da-a670-28f0609d911e
+
+<video src="https://github.com/user-attachments/assets/ae458f59-4285-46da-a670-28f0609d911e" controls width="100%"></video>
+
 ---
 
 ## Features
