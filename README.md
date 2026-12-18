@@ -1,10 +1,14 @@
+
+
+
+
 # Air Ninja (Air-Sword Edition)
 
 A stylized 3D fruit-slicing game built in **Unity 6** (Built-in Render Pipeline), inspired by *Fruit Ninja*, featuring **real-time 3D mesh slicing**, single-player & multiplayer modes, and a **phone-as-a-sword ("Air Sword")** wireless controller over HTTPS/WebSockets.
 
 ---
 
-<video src="https://github.com/user-attachments/assets/ae458f59-4285-46da-a670-28f0609d911e" controls width="100%"></video>
+<video src="https://github.com/user-attachments/assets/3eb43319-f6b7-45eb-8507-f01dfb83f4eb" controls width="100%"></video>
 
 ---
 
